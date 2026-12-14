@@ -836,19 +836,19 @@ def build_stage1():
         for k in range(n_l):
             t = k / (n_l - 1)                      # 0 inner -> 1 outer
             ang = math.pi * (0.92 - 0.80 * t)      # inner-top -> outer-top arc
-            lx = math.cos(ang) * 0.041
-            lz = math.sin(ang) * 0.049
+            lx = math.cos(ang) * 0.0385
+            lz = math.sin(ang) * 0.0455
             ex = cx + side * (-lx)
-            ez = cz + lz - 0.002
+            ez = cz + lz - 0.001
             P, right, up, n = face_frame(ex, ez)
-            lash_pts.append(tuple(P + n * 0.0078))
-        P, right, up, n = face_frame(cx + side * 0.049, cz + 0.012)
-        lash_pts.append(tuple(P + n * 0.0070))
+            lash_pts.append(tuple(P + n * 0.0075))
+        P, right, up, n = face_frame(cx + side * 0.047, cz + 0.013)
+        lash_pts.append(tuple(P + n * 0.0068))
         parts.append(
             sweep_tube(
                 f"EyeOpenLash_{suf}",
                 lash_pts,
-                [0.0030, 0.0042, 0.0050, 0.0054, 0.0056, 0.0058, 0.0060, 0.0060, 0.0056, 0.0048, 0.0036, 0.0022],
+                [0.0036, 0.0050, 0.0060, 0.0065, 0.0068, 0.0070, 0.0072, 0.0072, 0.0068, 0.0058, 0.0044, 0.0026],
                 mat_lash,
                 col_head,
                 segs=8,
@@ -1558,11 +1558,11 @@ def back_clump_ctrl(xh, depth_off, z_end, amp, phase, lam, curl_s, curl_r):
     for i in range(n_mid + 1):
         t = i / n_mid
         z = z_top + (z_end + 0.05 - z_top) * t
-        env = _smooth01(1.74, 1.46, z)
-        a = amp * env * (0.80 + 0.40 * t)
+        env = _smooth01(1.72, 1.48, z)
+        a = amp * env * (0.85 + 0.30 * t)
         ph = (z_top - z) / lam * math.tau + phase
         wx = a * math.sin(ph)
-        wy = 0.010 * env * math.cos(ph)
+        wy = 0.016 * env * math.cos(ph)
         x = xh * (0.82 + 0.20 * t) + wx
         y = back_hair_y(x, z, depth_off) + wy + 0.016 * t * t
         hang.append((x, y, z))
@@ -1632,7 +1632,7 @@ def build_back_hair_v8(mat_hair, col_hair):
         parts.append(
             sweep_hair_clump(
                 f"HairBackUnder_{i}",
-                back_clump_ctrl(xh, -0.016, z_end, 0.034 + rnd() * 0.008, 0.25 + 0.30 * (xh / 0.09) + rnd() * 0.5, 0.30, s, 0.040),
+                back_clump_ctrl(xh, -0.016, z_end, 0.052 + rnd() * 0.010, 0.35 + 0.22 * (xh / 0.09) + rnd() * 0.35, 0.27, s, 0.050),
                 mat_hair,
                 col_hair,
                 width_mid=0.170,
@@ -1659,7 +1659,7 @@ def build_back_hair_v8(mat_hair, col_hair):
         parts.append(
             sweep_hair_clump(
                 f"HairBackWave_{i}",
-                back_clump_ctrl(xh, 0.0, z_end, 0.040 + rnd() * 0.010, 0.30 * (xh / 0.09) + rnd() * 0.45, 0.30, s, 0.048),
+                back_clump_ctrl(xh, 0.0, z_end, 0.062 + rnd() * 0.012, 0.22 * (xh / 0.09) + rnd() * 0.35, 0.27, s, 0.060),
                 mat_hair,
                 col_hair,
                 width_mid=0.166,

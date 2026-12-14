@@ -1,26 +1,49 @@
 r"""
-STAGE 3 — FULL 52-BONE HUMANOID RIG (WITH INDIVIDUAL FINGER BONES), WEIGHT PAINTING,
-14 PRODUCTION ANIMATIONS (INCLUDING EXACT IMAGE 1 HERO PEACE POSE!), VISUAL QA & GLB EXPORT!
+STAGE 3 (V8) — SIMPLE ROBUST HUMANOID RIG, CLEAN WEIGHTS, IK-SOLVED POSES & GLB EXPORT
+
+V8 fixes (vs V7):
+  - Simple Roblox-style mitten hands (no finger bones) + dedicated Peace / Rock gesture hand meshes
+    that the game toggles per pose (like the eyes). Hand bone now follows the real hand axis.
+  - Hair below the shoulders follows the CHEST (HairFront / HairBack bones are children of Chest),
+    so head tilts never swing long hair through the body; hair sway only moves AWAY from the body.
+  - Sleeves are fully carried by the upper arm (Roblox-like) and their cuffs soften toward the
+    forearm, elbows have a wider blend -> clothes stay outside the body and flex with the arm.
+  - Every pose is solved with a 2-bone IK (wrist target + elbow pole + palm direction), so hands land
+    exactly where they should (peace sign beside the cheek, palm to camera, like the reference).
+  - Each clip keys EVERY bone, so cross-fades in Three.js never leave a stale bone behind.
 """
 
 import os
 import math
 import bpy
-from mathutils import Vector, Euler
+from mathutils import Vector, Euler, Matrix
 
 from hero_stage1_head_hair import OUT_DIR, hex_to_rgba, ensure_collection, link_to_collection
 
 EXPORT_GLB_PATH = r"I:\for_revva\public\assets\models\revva.glb"
-SAVE_BLEND_PATH = r"I:\for_revva\blender\revva_hero_v7.blend"
+SAVE_BLEND_PATH = r"I:\for_revva\blender\revva_hero_v8.blend"
+
+# Meshes the game toggles (hidden by default except the default ones)
+TOGGLE_MESHES = [
+    "SM_Revva_EyesOpen3D", "SM_Revva_EyesClosed3D",
+    "SM_Revva_Hand_R", "SM_Revva_Hand_L",
+    "SM_Revva_HandPeace_R", "SM_Revva_HandRock_R", "SM_Revva_HandRock_L",
+]
+DEFAULT_VISIBLE = {"SM_Revva_EyesOpen3D", "SM_Revva_Hand_R", "SM_Revva_Hand_L"}
+
+# Which gesture hand each pose shows (side -> mesh); everything else uses the mitten
+POSE_HANDS = {
+    "Pose_Peace": {"R": "SM_Revva_HandPeace_R"},
+    "Pose_Rock": {"R": "SM_Revva_HandRock_R", "L": "SM_Revva_HandRock_L"},
+}
 
 
 def smoothstep(edge0, edge1, x):
-    t = max(0.0, min(1.0, (x - edge0) / max(1e-5, edge1 - edge0)))
+    t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0 if abs(edge1 - edge0) > 1e-9 else 1e-9)))
     return t * t * (3.0 - 2.0 * t)
 
 
 def add_armature_mod(obj, arm_obj):
-    # Ensure no duplicate armature modifiers
     for m in list(obj.modifiers):
         if m.type == 'ARMATURE':
             obj.modifiers.remove(m)
@@ -30,16 +53,12 @@ def add_armature_mod(obj, arm_obj):
 
 
 def assign_weights_normalized(obj, arm_obj, weight_fn):
-    """
-    Assign clean normalized vertex weights (strictly max 4 bone influences per vertex for game engines!).
-    weight_fn(v_world) -> dict {bone_name: raw_weight}
-    """
+    """Clean normalized weights, max 4 influences per vertex (game-engine safe)."""
     obj.vertex_groups.clear()
     vg_cache = {}
     for v in obj.data.vertices:
         vw = obj.matrix_world @ v.co
         wmap = weight_fn(vw)
-        # Keep top 4 positive weights and normalize sum to 1.0
         items = [(k, val) for k, val in wmap.items() if val > 0.001]
         items.sort(key=lambda kv: kv[1], reverse=True)
         items = items[:4]
@@ -57,6 +76,31 @@ def assign_weights_normalized(obj, arm_obj, weight_fn):
 
 def bind_rigid(obj, arm_obj, bone_name):
     assign_weights_normalized(obj, arm_obj, lambda vw: {bone_name: 1.0})
+
+
+def hair_weights(p):
+    """
+    Hair on the head follows the Head; hair below the shoulders rests on the body and follows
+    the CHEST through its own sway bones (front: HairFrontR/L, back: HairBack1/2, sides: Chest).
+    """
+    s_head = smoothstep(1.60, 1.84, p.z)
+    below = 1.0 - s_head
+    w = {"Head": s_head}
+    if below <= 1e-4:
+        return w
+    wb = smoothstep(0.02, 0.16, p.y)      # behind the body
+    wf = smoothstep(-0.02, -0.14, p.y)    # in front of the body
+    wc = max(0.0, 1.0 - wb - wf)          # beside the neck / shoulders
+    if wb > 0:
+        k = smoothstep(1.30, 1.52, p.z)
+        w["HairBack1"] = w.get("HairBack1", 0.0) + below * wb * k
+        w["HairBack2"] = w.get("HairBack2", 0.0) + below * wb * (1.0 - k)
+    if wf > 0:
+        fb = "HairFrontR" if p.x < 0 else "HairFrontL"
+        w[fb] = w.get(fb, 0.0) + below * wf
+    if wc > 0:
+        w["Chest"] = w.get("Chest", 0.0) + below * wc
+    return w
 
 
 def build_rig_and_weights(arm_coords):
@@ -78,7 +122,6 @@ def build_rig_and_weights(arm_coords):
             b.parent = eb[parent]
         return b
 
-    # --- Core Humanoid Spine + Root (52 Bones Total — Section 11 exact spec!) ---
     add_bone("Root",  (0, 0, 0.00), (0, 0, 0.20))
     add_bone("Hips",  (0, 0, 0.94), (0, 0, 1.08), "Root")
     add_bone("Spine", (0, 0, 1.08), (0, 0, 1.30), "Hips")
@@ -86,43 +129,20 @@ def build_rig_and_weights(arm_coords):
     add_bone("Neck",  (0, 0, 1.54), (0, 0, 1.65), "Chest")
     add_bone("Head",  (0, 0, 1.65), (0, 0, 2.26), "Neck")
 
-    # Secondary Hair Dynamics Bones
-    add_bone("HairBack1",  (0, 0.22, 1.94), (0, 0.28, 1.50), "Head")
-    add_bone("HairBack2",  (0, 0.28, 1.50), (0, 0.26, 1.08), "HairBack1")
-    add_bone("HairFrontR", (-0.30, -0.14, 1.84), (-0.26, -0.22, 1.24), "Head")
-    add_bone("HairFrontL", ( 0.30, -0.14, 1.84), ( 0.26, -0.22, 1.24), "Head")
+    # Hair sway bones live on the CHEST (long hair rests on the body, not on the head)
+    add_bone("HairBack1",  (0, 0.33, 1.74), (0, 0.34, 1.38), "Chest")
+    add_bone("HairBack2",  (0, 0.34, 1.38), (0, 0.35, 1.00), "HairBack1")
+    add_bone("HairFrontR", (-0.33, -0.16, 1.66), (-0.30, -0.25, 1.16), "Chest")
+    add_bone("HairFrontL", ( 0.33, -0.16, 1.66), ( 0.30, -0.25, 1.16), "Chest")
 
-    # Arms + Individual 5-Finger Hierarchies (Right = -X, Left = +X!)
-    finger_bone_meta = {}
     for side, suf in [(-1, "R"), (1, "L")]:
         sh, el, wr = arm_coords[suf]
+        hand_dir = (wr - el).normalized()
         add_bone(f"Shoulder{suf}", (side * 0.10, 0, 1.48), sh, "Chest")
         add_bone(f"UpperArm{suf}", sh, el, f"Shoulder{suf}")
         add_bone(f"LowerArm{suf}", el, wr, f"UpperArm{suf}")
-        add_bone(f"Hand{suf}",     wr, wr + Vector((0, 0, -0.115)), f"LowerArm{suf}")
+        add_bone(f"Hand{suf}",     wr, wr + hand_dir * 0.115, f"LowerArm{suf}")
 
-        wx, wy, wz = wr
-        # Exact finger bone joints matching build_anatomical_hand() geometry!
-        f_specs = [
-            ("Index",  Vector((wx - side * 0.068, wy - 0.008, wz - 0.100)), Vector((-side * 0.08, -0.04, -1.0)).normalized(), 0.128),
-            ("Middle", Vector((wx - side * 0.020, wy - 0.010, wz - 0.104)), Vector((-side * 0.02, -0.04, -1.0)).normalized(), 0.138),
-            ("Ring",   Vector((wx + side * 0.028, wy - 0.006, wz - 0.100)), Vector(( side * 0.04, -0.04, -1.0)).normalized(), 0.124),
-            ("Pinky",  Vector((wx + side * 0.072, wy + 0.002, wz - 0.092)), Vector(( side * 0.10, -0.03, -1.0)).normalized(), 0.102),
-            ("Thumb",  Vector((wx - side * 0.080, wy - 0.034, wz - 0.054)), Vector((-side * 0.56, -0.45, -0.68)).normalized(), 0.104),
-        ]
-        finger_bone_meta[suf] = []
-        for fn, bp, dvec, flen in f_specs:
-            mid = bp + dvec * (flen * 0.44)
-            tip = bp + dvec * flen
-            # Roll thumb slightly differently so local +X curls naturally into palm!
-            rvec = (0, -1, 0) if fn != "Thumb" else (side * 0.5, -0.85, 0)
-            b1 = f"{fn}{suf}_1"
-            b2 = f"{fn}{suf}_2"
-            add_bone(b1, bp, mid, f"Hand{suf}", roll_vec=rvec)
-            add_bone(b2, mid, tip, b1, roll_vec=rvec)
-            finger_bone_meta[suf].append((fn, bp, mid, tip, dvec, flen, b1, b2))
-
-    # Legs + Feet + Toes
     for side, suf in [(-1, "R"), (1, "L")]:
         hx = side * 0.155
         kx = side * 0.185
@@ -134,22 +154,19 @@ def build_rig_and_weights(arm_coords):
 
     bpy.ops.object.mode_set(mode='OBJECT')
 
-    # --- CLEAN SMOOTH WEIGHT PAINTING FOR EVERY MESH ---
     def get_o(name):
         return bpy.data.objects.get(name)
 
-    # Head & Facial Features (rigid to Head)
+    # Head & face (rigid)
     for n in [
         "SM_Revva_Head", "SM_Revva_Ear_R", "SM_Revva_Ear_L",
         "SM_Revva_EyesClosed3D", "SM_Revva_EyesOpen3D",
-        "SM_Revva_Brows3D", "SM_Revva_MouthSmile3D",
-        "SM_Revva_Glasses", "SM_Hair_Crown",
+        "SM_Revva_Brows3D", "SM_Revva_MouthSmile3D", "SM_Revva_Glasses",
     ]:
         o = get_o(n)
         if o:
             bind_rigid(o, arm_obj, "Head")
 
-    # Neck & Chest Skin
     if get_o("SM_Revva_Neck"):
         assign_weights_normalized(get_o("SM_Revva_Neck"), arm_obj, lambda p: {
             "Chest": 1.0 - smoothstep(1.50, 1.58, p.z),
@@ -159,120 +176,72 @@ def build_rig_and_weights(arm_coords):
     if get_o("SM_Revva_ChestSkin"):
         bind_rigid(get_o("SM_Revva_ChestSkin"), arm_obj, "Chest")
 
-    # Hair Front & Back (smooth natural gravity & bounce gradients!)
-    for suf in ("R", "L"):
-        hf = get_o(f"SM_Hair_Front{suf}")
-        if hf:
-            assign_weights_normalized(hf, arm_obj, lambda p, s=suf: {
-                "Head": smoothstep(1.52, 1.86, p.z),
-                f"HairFront{s}": 1.0 - smoothstep(1.52, 1.86, p.z),
-            })
+    # ALL hair: head on top, body-resting sway bones below
+    for n in ("SM_Hair_Crown", "SM_Hair_FrontR", "SM_Hair_FrontL", "SM_Hair_Back"):
+        o = get_o(n)
+        if o:
+            assign_weights_normalized(o, arm_obj, hair_weights)
 
-    hb = get_o("SM_Hair_Back")
-    if hb:
-        def hb_w(p):
-            if p.z >= 1.94:
-                return {"Head": 1.0}
-            elif p.z >= 1.60:
-                s = smoothstep(1.60, 1.94, p.z)
-                return {"Head": s, "HairBack1": 1.0 - s}
-            elif p.z >= 1.28:
-                s = smoothstep(1.28, 1.60, p.z)
-                return {"HairBack1": s, "HairBack2": 1.0 - s}
-            return {"HairBack2": 1.0}
-        assign_weights_normalized(hb, arm_obj, hb_w)
-
-    # White Tee & Cream Jacket Torso (smooth Hips -> Spine -> Chest bend!)
+    # Tee & jacket torso (smooth Hips -> Spine -> Chest)
+    def torso_w(p):
+        if p.z <= 1.04:
+            s = smoothstep(0.92, 1.04, p.z)
+            return {"Hips": 1.0 - s, "Spine": s}
+        elif p.z <= 1.36:
+            s = smoothstep(1.08, 1.36, p.z)
+            return {"Spine": 1.0 - s, "Chest": s}
+        return {"Chest": 1.0}
     for n in ("SM_Revva_WhiteTee", "SM_Revva_JacketTorso"):
         o = get_o(n)
         if o:
-            def torso_w(p):
-                if p.z <= 1.04:
-                    s = smoothstep(0.92, 1.04, p.z)
-                    return {"Hips": 1.0 - s, "Spine": s}
-                elif p.z <= 1.36:
-                    s = smoothstep(1.08, 1.36, p.z)
-                    return {"Spine": 1.0 - s, "Chest": s}
-                return {"Chest": 1.0}
             assign_weights_normalized(o, arm_obj, torso_w)
 
-    # Sleeves & Continuous Collectible Arms (smooth Chest -> UpperArm -> LowerArm -> Hand!)
     for side, suf in [(-1, "R"), (1, "L")]:
         sh, el, wr = arm_coords[suf]
+        u_dir = (el - sh).normalized()
+        l_dir = (wr - el).normalized()
+
+        # Sleeve: carried by the upper arm (only the part hidden inside the torso stays on the chest),
+        # cuff softly follows the forearm so a bent elbow never pokes through the fabric.
         sl = get_o(f"SM_Revva_Sleeve_{suf}")
         if sl:
-            def sl_w(p, s=suf, sh_p=sh, sd=side):
-                # Smooth deltoid shoulder blend so sleeves lift naturally when arm raises for Peace Sign!
-                along = max(0.0, (p.x * sd) - 0.24) / 0.16
-                w_arm = smoothstep(0.05, 0.72, along)
-                return {"Chest": 1.0 - w_arm, f"UpperArm{s}": w_arm}
+            def sl_w(p, s=suf, sd=side, sh_p=sh, ud=u_dir):
+                w_arm = smoothstep(0.24, 0.31, p.x * sd)
+                d_ax = (p - sh_p).dot(ud)
+                w_low = 0.32 * smoothstep(0.15, 0.255, d_ax)
+                return {
+                    "Chest": 1.0 - w_arm,
+                    f"UpperArm{s}": w_arm * (1.0 - w_low),
+                    f"LowerArm{s}": w_arm * w_low,
+                }
             assign_weights_normalized(sl, arm_obj, sl_w)
 
         arm_o = get_o(f"SM_Revva_Arm_{suf}")
         if arm_o:
-            u_vec = (el - sh)
-            u_len = u_vec.length
-            l_vec = (wr - el)
-            l_len = l_vec.length
-            def arm_w(p, s=suf, sh_p=sh, el_p=el, wr_p=wr, uv=u_vec, ul=u_len, lv=l_vec, ll=l_len):
-                # Project along shoulder->elbow and elbow->wrist
-                d_el = (p - el_p).dot(lv.normalized())
-                if d_el < -0.05:
+            def arm_w(p, s=suf, el_p=el, wr_p=wr, lv=l_dir):
+                d_el = (p - el_p).dot(lv)
+                if d_el < -0.07:
                     return {f"UpperArm{s}": 1.0}
-                elif d_el <= 0.05:
-                    t = smoothstep(-0.05, 0.05, d_el)
+                elif d_el <= 0.07:
+                    t = smoothstep(-0.07, 0.07, d_el)
                     return {f"UpperArm{s}": 1.0 - t, f"LowerArm{s}": t}
-                elif (p - wr_p).dot(lv.normalized()) < -0.035:
+                d_wr = (p - wr_p).dot(lv)
+                if d_wr < -0.035:
                     return {f"LowerArm{s}": 1.0}
-                else:
-                    t = smoothstep(-0.035, 0.015, (p - wr_p).dot(lv.normalized()))
-                    return {f"LowerArm{s}": 1.0 - t, f"Hand{s}": t}
+                t = smoothstep(-0.035, 0.015, d_wr)
+                return {f"LowerArm{s}": 1.0 - t, f"Hand{s}": t}
             assign_weights_normalized(arm_o, arm_obj, arm_w)
 
-        # TRUE INDIVIDUAL 5-FINGER PER-VERTEX WEIGHT PAINTING!
-        hand_o = get_o(f"SM_Revva_Hand_{suf}")
-        if hand_o:
-            fmeta = finger_bone_meta[suf]
-            def hand_w(p, s=suf, wr_p=wr, fm=fmeta, sd=side):
-                # Check distance to each finger bone axis cleanly!
-                best_d = 999.0
-                best_match = None
-                for fn, bp, mid, tip, dvec, flen, b1, b2 in fm:
-                    rel = p - bp
-                    proj = rel.dot(dvec)
-                    if proj < -0.012:
-                        continue
-                    clamped = max(0.0, min(flen, proj))
-                    closest = bp + dvec * clamped
-                    dist = (p - closest).length
-                    # Thumb sits slightly separated from palm
-                    max_r = 0.044 if fn == "Thumb" else 0.036
-                    if dist < max_r and dist < best_d:
-                        best_d = dist
-                        best_match = (fn, proj / flen, b1, b2)
+        for hn in (f"SM_Revva_Hand_{suf}", f"SM_Revva_HandPeace_{suf}", f"SM_Revva_HandRock_{suf}"):
+            ho = get_o(hn)
+            if ho:
+                bind_rigid(ho, arm_obj, f"Hand{suf}")
 
-                if best_match is not None:
-                    fn, frac, b1, b2 = best_match
-                    if frac < 0.08:
-                        t = smoothstep(-0.02, 0.08, frac)
-                        return {f"Hand{s}": 1.0 - t, b1: t}
-                    elif frac < 0.36:
-                        return {b1: 1.0}
-                    elif frac < 0.54:
-                        t = smoothstep(0.36, 0.54, frac)
-                        return {b1: 1.0 - t, b2: t}
-                    else:
-                        return {b2: 1.0}
-                return {f"Hand{s}": 1.0}
-            assign_weights_normalized(hand_o, arm_obj, hand_w)
-
-    # Metallic Silver Wrist Accessories (follow wrists cleanly!)
     if get_o("SM_Revva_SilverBracelet"):
         bind_rigid(get_o("SM_Revva_SilverBracelet"), arm_obj, "LowerArmR")
     if get_o("SM_Revva_SilverWatch"):
         bind_rigid(get_o("SM_Revva_SilverWatch"), arm_obj, "LowerArmL")
 
-    # Volumetric Wide-Leg Jeans (smooth Hips -> UpperLeg R/L -> LowerLeg R/L with zero tearing!)
     jeans_o = get_o("SM_Revva_Jeans")
     if jeans_o:
         def jeans_w(p):
@@ -280,7 +249,6 @@ def build_rig_and_weights(arm_coords):
                 return {"Hips": 1.0}
             suf = "R" if p.x < 0.0 else "L"
             hip_blend = smoothstep(0.76, 0.89, p.z)
-            # Soft center-seam crossover near x=0 at crotch
             if p.z > 0.72 and abs(p.x) < 0.04:
                 return {"Hips": max(0.55, hip_blend), f"UpperLeg{suf}": 1.0 - max(0.55, hip_blend)}
             if p.z >= 0.62:
@@ -288,11 +256,9 @@ def build_rig_and_weights(arm_coords):
             elif p.z >= 0.46:
                 k = smoothstep(0.46, 0.62, p.z)
                 return {f"UpperLeg{suf}": k, f"LowerLeg{suf}": 1.0 - k}
-            else:
-                return {f"LowerLeg{suf}": 1.0}
+            return {f"LowerLeg{suf}": 1.0}
         assign_weights_normalized(jeans_o, arm_obj, jeans_w)
 
-    # Ankles & Chunky White/Pink Sneakers (with smooth Foot -> Toe roll!)
     for side, suf in [(-1, "R"), (1, "L")]:
         ank = get_o(f"SM_Revva_Ankle_{suf}")
         if ank:
@@ -310,7 +276,7 @@ def build_rig_and_weights(arm_coords):
 
 
 # =========================================================================
-#  ANIMATION ENGINE — 14 PRODUCTION CLIPS WITH REAL INDIVIDUAL FINGER POSES!
+#  POSING TOOLKIT
 # =========================================================================
 def reset_pose(arm_obj):
     for pb in arm_obj.pose.bones:
@@ -320,353 +286,440 @@ def reset_pose(arm_obj):
         pb.scale = Vector((1, 1, 1))
 
 
-def key_rot(arm_obj, bname, deg_xyz, frame):
+def rot(arm_obj, bname, deg_xyz):
     pb = arm_obj.pose.bones.get(bname)
-    if not pb:
-        return
-    pb.rotation_mode = 'XYZ'
-    pb.rotation_euler = Euler(tuple(math.radians(a) for a in deg_xyz), 'XYZ')
-    pb.keyframe_insert(data_path="rotation_euler", frame=frame)
+    if pb:
+        pb.rotation_euler = Euler(tuple(math.radians(a) for a in deg_xyz), 'XYZ')
 
 
-def key_loc(arm_obj, bname, xyz, frame):
+def loc_world(arm_obj, bname, vec):
+    """Offset a pose bone by a world-space vector (expressed in its rest frame)."""
     pb = arm_obj.pose.bones.get(bname)
-    if not pb:
-        return
-    pb.location = Vector(xyz)
-    pb.keyframe_insert(data_path="location", frame=frame)
+    if pb:
+        pb.location = pb.bone.matrix_local.to_3x3().inverted() @ Vector(vec)
 
 
-def pose_fingers(arm_obj, suf, mode, frame):
+def _set_bone_frame(pb, X, Y, Z, T):
+    m = Matrix((X, Y, Z)).transposed().to_4x4()
+    m.translation = T
+    pb.matrix = m
+
+
+def _update():
+    bpy.context.view_layer.update()
+
+
+def solve_arm(arm_obj, suf, wrist, pole, finger_dir, palm_dir, twist_share=0.65):
     """
-    Articulate all 10 finger bones cleanly on Hand `suf` ('R' or 'L')!
-    Because fingers point -Z with local +Z = forward (-Y_world) and +X = outward/right:
-      - Positive X rotation curls fingers FORWARD into the palm (flexion)!
-      - Z rotation spreads/splay fingers apart!
+    2-bone IK: put the wrist at `wrist`, bend the elbow toward `pole`, point the hand along
+    `finger_dir` with its palm facing `palm_dir` (all in armature/world space).
     """
-    side = -1 if suf == "R" else 1
-    if mode == "relaxed":
-        for fn, c1, c2 in [("Index", 12, 16), ("Middle", 16, 18), ("Ring", 20, 22), ("Pinky", 24, 24)]:
-            key_rot(arm_obj, f"{fn}{suf}_1", (c1, 0, 0), frame)
-            key_rot(arm_obj, f"{fn}{suf}_2", (c2, 0, 0), frame)
-        key_rot(arm_obj, f"Thumb{suf}_1", (10, side * -12, side * 14), frame)
-        key_rot(arm_obj, f"Thumb{suf}_2", (14, 0, 0), frame)
+    pbs = arm_obj.pose.bones
+    pu, pl, ph = pbs[f"UpperArm{suf}"], pbs[f"LowerArm{suf}"], pbs[f"Hand{suf}"]
+    L1 = arm_obj.data.bones[f"UpperArm{suf}"].length
+    L2 = arm_obj.data.bones[f"LowerArm{suf}"].length
+    _update()
+    S = pu.head.copy()
+    W = Vector(wrist)
+    D = W - S
+    dirSW = D.normalized()
+    d = max(abs(L1 - L2) + 1e-3, min(L1 + L2 - 1e-3, D.length))
+    W = S + dirSW * d
+    a = (L1 * L1 - L2 * L2 + d * d) / (2.0 * d)
+    h = math.sqrt(max(0.0, L1 * L1 - a * a))
+    pv = Vector(pole).normalized()
+    pp = pv - dirSW * pv.dot(dirSW)
+    if pp.length < 1e-5:
+        pp = Vector((0, 1, 0)) - dirSW * dirSW.y
+    pp.normalize()
+    E = S + dirSW * a + pp * h
 
-    elif mode == "peace":
-        # EXACT IMAGE 1 PEACE-SIGN GESTURE:
-        # Bone local axes: +Y = down along finger, +Z = forward (-Y_world), +X = (-X_world, viewer's left).
-        # Therefore on Right hand (side=-1): Index is toward +X_world (-X_local), so +Z splay moves Index INWARD (+X_world)
-        # and -Z splay moves Middle OUTWARD (-X_world) -> WIDE CRISP V PEACE SIGN!
-        key_rot(arm_obj, f"Index{suf}_1",  (-8, 0, -side * 14), frame)
-        key_rot(arm_obj, f"Index{suf}_2",  ( 0, 0, -side * 4),  frame)
-        key_rot(arm_obj, f"Middle{suf}_1", (-8, 0,  side * 16), frame)
-        key_rot(arm_obj, f"Middle{suf}_2", ( 0, 0,  side * 4),  frame)
-        key_rot(arm_obj, f"Ring{suf}_1",   (96, 0,  side * 6),  frame)
-        key_rot(arm_obj, f"Ring{suf}_2",   (92, 0,  0),         frame)
-        key_rot(arm_obj, f"Pinky{suf}_1",  (98, 0,  side * 8),  frame)
-        key_rot(arm_obj, f"Pinky{suf}_2",  (90, 0,  0),         frame)
-        key_rot(arm_obj, f"Thumb{suf}_1",  (62, -side * 28, -side * 36), frame)
-        key_rot(arm_obj, f"Thumb{suf}_2",  (50, 0, 0),          frame)
+    Yu = (E - S).normalized()
+    fore = (W - E).normalized()
+    Zu = fore - Yu * fore.dot(Yu)
+    if Zu.length < 1e-4:
+        Zu = Vector((0, -1, 0)) - Yu * (-Yu.y)
+    Zu.normalize()
+    Xu = Yu.cross(Zu)
+    _set_bone_frame(pu, Xu, Yu, Zu, S)
+    _update()
 
-    elif mode == "fist":
-        for fn in ("Index", "Middle", "Ring", "Pinky"):
-            key_rot(arm_obj, f"{fn}{suf}_1", (88, 0, 0), frame)
-            key_rot(arm_obj, f"{fn}{suf}_2", (86, 0, 0), frame)
-        key_rot(arm_obj, f"Thumb{suf}_1", (52, side * 28, -side * 34), frame)
-        key_rot(arm_obj, f"Thumb{suf}_2", (44, 0, 0), frame)
+    Yh = Vector(finger_dir).normalized()
+    Xh = Vector(palm_dir).normalized() * (-1.0 if suf == "R" else 1.0)
+    Xh = (Xh - Yh * Xh.dot(Yh)).normalized()
+    Zh = Xh.cross(Yh)
 
-    elif mode == "rock":
-        key_rot(arm_obj, f"Index{suf}_1",  (-4, 0, -side * 12), frame)
-        key_rot(arm_obj, f"Index{suf}_2",  (2,  0, 0), frame)
-        key_rot(arm_obj, f"Middle{suf}_1", (88, 0, 0), frame)
-        key_rot(arm_obj, f"Middle{suf}_2", (86, 0, 0), frame)
-        key_rot(arm_obj, f"Ring{suf}_1",   (88, 0, 0), frame)
-        key_rot(arm_obj, f"Ring{suf}_2",   (86, 0, 0), frame)
-        key_rot(arm_obj, f"Pinky{suf}_1",  (-4, 0,  side * 14), frame)
-        key_rot(arm_obj, f"Pinky{suf}_2",  (2,  0, 0), frame)
-        key_rot(arm_obj, f"Thumb{suf}_1",  (28, side * 18, -side * 14), frame)
-        key_rot(arm_obj, f"Thumb{suf}_2",  (22, 0, 0), frame)
-
-    elif mode == "open":
-        for fn, sp in [("Index", -8), ("Middle", -2), ("Ring", 4), ("Pinky", 10)]:
-            key_rot(arm_obj, f"{fn}{suf}_1", (4, 0, side * sp), frame)
-            key_rot(arm_obj, f"{fn}{suf}_2", (6, 0, 0), frame)
-        key_rot(arm_obj, f"Thumb{suf}_1", (4, side * 6, -side * 18), frame)
-        key_rot(arm_obj, f"Thumb{suf}_2", (6, 0, 0), frame)
+    Yl = fore
+    Xl = (Xu - Yl * Xu.dot(Yl)).normalized()
+    Zl = Xl.cross(Yl)
+    zp = Zh - Yl * Zh.dot(Yl)
+    if zp.length > 1e-4:
+        zp.normalize()
+        ang = math.atan2(Zl.cross(zp).dot(Yl), Zl.dot(zp))
+        R = Matrix.Rotation(ang * twist_share, 3, Yl)
+        Xl = R @ Xl
+        Zl = R @ Zl
+    _set_bone_frame(pl, Xl, Yl, Zl, pu.tail.copy())
+    _update()
+    _set_bone_frame(ph, Xh, Yh, Zh, pl.tail.copy())
+    _update()
 
 
-def push_nla(arm_obj, name, frame_end):
-    act = arm_obj.animation_data.action
+def relaxed_arm(arm_obj, suf, b=0.0, out=0.0):
+    """Natural hanging arm: palm to the thigh, elbow slightly soft and pointing back."""
+    s = -1 if suf == "R" else 1
+    solve_arm(
+        arm_obj, suf,
+        wrist=(s * (0.500 + out), -0.030 - 0.004 * b, 0.925 + 0.006 * b),
+        pole=(s * 0.25, 1.0, -0.15),
+        finger_dir=(s * (0.22 + out * 0.8), -0.06, -1.0),
+        palm_dir=(-s, 0.12, 0.0),
+    )
+
+
+def capture_clip(arm_obj, name, frames, pose_fn, frame_end=None):
+    """Pose the rig on a clean (action-less) skeleton for every key frame, then key ALL bones."""
+    ad = arm_obj.animation_data_create()
+    ad.action = None
+    snaps = []
+    for f in frames:
+        reset_pose(arm_obj)
+        _update()
+        pose_fn(f)
+        _update()
+        snaps.append((f, {pb.name: (pb.location.copy(), pb.rotation_euler.copy()) for pb in arm_obj.pose.bones}))
+    reset_pose(arm_obj)
+    prev = {}
+    for f, snap in snaps:
+        for bname, (lc, rt) in snap.items():
+            pb = arm_obj.pose.bones[bname]
+            if bname in prev:
+                rt.make_compatible(prev[bname])
+            prev[bname] = rt.copy()
+            pb.location = lc
+            pb.rotation_euler = rt
+            pb.keyframe_insert(data_path="location", frame=f)
+            pb.keyframe_insert(data_path="rotation_euler", frame=f)
+    act = ad.action
     act.name = name
-    tr = arm_obj.animation_data.nla_tracks.new()
+    tr = ad.nla_tracks.new()
     tr.name = name
     st = tr.strips.new(name, start=1, action=act)
-    st.action_frame_end = frame_end
+    st.action_frame_end = frame_end or frames[-1]
     tr.mute = True
-    arm_obj.animation_data.action = None
+    ad.action = None
+    reset_pose(arm_obj)
+    return act
 
 
+# =========================================================================
+#  CLIPS
+# =========================================================================
 def build_all_animations(arm_obj):
-    arm_obj.animation_data_create()
     bpy.context.view_layer.objects.active = arm_obj
     bpy.ops.object.mode_set(mode='POSE')
+    A = arm_obj
 
-    # 1. IDLE (gentle cozy breathing, relaxed 5-finger hands, soft hair float)
-    reset_pose(arm_obj)
-    for f, b, sway in [(1, 0.0, 0.0), (20, 1.0, 1.0), (40, 0.0, 0.0), (60, 1.0, -1.0), (80, 0.0, 0.0)]:
-        key_loc(arm_obj, "Hips", (0, 0, 0.012 * b), f)
-        key_rot(arm_obj, "Spine", (1.2 * b, 0, 1.0 * sway), f)
-        key_rot(arm_obj, "Chest", (-1.0 * b, 0, 0.8 * sway), f)
-        key_rot(arm_obj, "Head", (1.8 * b, 2.5 * sway, -1.5 * sway), f)
-        key_rot(arm_obj, "UpperArmR", (2.0, -3.5 - 1.5 * b, 0), f)
-        key_rot(arm_obj, "LowerArmR", (8.0 + 2.0 * b, 0, 0), f)
-        key_rot(arm_obj, "UpperArmL", (2.0,  3.5 + 1.5 * b, 0), f)
-        key_rot(arm_obj, "LowerArmL", (8.0 + 2.0 * b, 0, 0), f)
-        pose_fingers(arm_obj, "R", "relaxed", f)
-        pose_fingers(arm_obj, "L", "relaxed", f)
-        key_rot(arm_obj, "HairBack1", (3.0 + 2.2 * b, 0, 2.0 * sway), f)
-        key_rot(arm_obj, "HairBack2", (2.5 * b, 0, 2.8 * sway), f)
-        key_rot(arm_obj, "HairFrontR", (1.5 * b, -1.8 * sway, 0), f)
-        key_rot(arm_obj, "HairFrontL", (1.5 * b,  1.8 * sway, 0), f)
-    push_nla(arm_obj, "Idle", 80)
+    # ---------------- 1. IDLE ----------------
+    def idle(f):
+        b = {1: 0.0, 21: 1.0, 41: 0.0, 61: 1.0, 81: 0.0}[f]
+        sway = {1: 0.0, 21: 1.0, 41: 0.0, 61: -1.0, 81: 0.0}[f]
+        A.pose.bones["Hips"].location = Vector((0, 0, 0.010 * b))
+        rot(A, "Spine", (1.0 * b, 0, 0.8 * sway))
+        rot(A, "Chest", (-0.8 * b, 0, 0.6 * sway))
+        rot(A, "Head", (1.5 * b, 2.0 * sway, -1.2 * sway))
+        relaxed_arm(A, "R", b)
+        relaxed_arm(A, "L", b)
+        rot(A, "HairBack1", (-1.5 - 1.0 * b, 0, 1.2 * sway))
+        rot(A, "HairBack2", (-1.0 * b, 0, 1.6 * sway))
+        rot(A, "HairFrontR", (1.0 + 0.8 * b, 0, 0))
+        rot(A, "HairFrontL", (1.0 + 0.8 * b, 0, 0))
+    capture_clip(A, "Idle", [1, 21, 41, 61, 81], idle, 81)
 
-    # 2. WALK (cute lively stride + arm counter-swing + flowing hair)
-    reset_pose(arm_obj)
+    # ---------------- 2. WALK ----------------
+    # (frame, hipZ, ulR, ulL, llR, llL, uaR, uaL, laR, laL, twist)
     walk_frames = [
-        (1,   0.00,  26, -24,  10,  28, -22,  24,  16, 12,  3),
-        (9,   0.04,   2,   4,  38,   6,   0,  -2,  14, 14,  0),
-        (17,  0.00, -24,  26,  28,  10,  24, -22,  12, 16, -3),
-        (25,  0.04,   4,   2,   6,  38,  -2,   0,  14, 14,  0),
-        (33,  0.00,  26, -24,  10,  28, -22,  24,  16, 12,  3),
+        (1,  0.00,  26, -24, 10, 28, -12,  22, 14, 12,  3),
+        (9,  0.04,   2,   4, 38,  6,   2,   2, 14, 14,  0),
+        (17, 0.00, -24,  26, 28, 10,  22, -12, 12, 14, -3),
+        (25, 0.04,   4,   2,  6, 38,   2,   2, 14, 14,  0),
+        (33, 0.00,  26, -24, 10, 28, -12,  22, 14, 12,  3),
     ]
-    for f, hz, ul_r, ul_l, ll_r, ll_l, ua_r, ua_l, la_r, la_l, twist in walk_frames:
-        key_loc(arm_obj, "Hips", (0, 0, hz), f)
-        key_rot(arm_obj, "Hips", (2.0, twist * 1.4, twist * 2.2), f)
-        key_rot(arm_obj, "Spine", (2.5, -twist * 0.8, -twist * 1.5), f)
-        key_rot(arm_obj, "Head", (-1.5, twist * 0.6, -twist * 0.8), f)
-        key_rot(arm_obj, "UpperLegR", (ul_r, 0, 0), f)
-        key_rot(arm_obj, "LowerLegR", (-ll_r, 0, 0), f)
-        key_rot(arm_obj, "FootR", (ll_r * 0.35, 0, 0), f)
-        key_rot(arm_obj, "UpperLegL", (ul_l, 0, 0), f)
-        key_rot(arm_obj, "LowerLegL", (-ll_l, 0, 0), f)
-        key_rot(arm_obj, "FootL", (ll_l * 0.35, 0, 0), f)
-        key_rot(arm_obj, "UpperArmR", (ua_r, -5, 0), f)
-        key_rot(arm_obj, "LowerArmR", (la_r, 0, 0), f)
-        key_rot(arm_obj, "UpperArmL", (ua_l, 5, 0), f)
-        key_rot(arm_obj, "LowerArmL", (la_l, 0, 0), f)
-        pose_fingers(arm_obj, "R", "relaxed", f)
-        pose_fingers(arm_obj, "L", "relaxed", f)
-        key_rot(arm_obj, "HairBack1", (10 + hz * 140, 0, -twist * 2.4), f)
-        key_rot(arm_obj, "HairBack2", (8 + hz * 160, 0, -twist * 3.0), f)
-        key_rot(arm_obj, "HairFrontR", (5 + hz * 80, -twist * 1.2, 0), f)
-        key_rot(arm_obj, "HairFrontL", (5 + hz * 80,  twist * 1.2, 0), f)
-    push_nla(arm_obj, "Walk", 33)
+    wmap = {w[0]: w for w in walk_frames}
 
-    # 3. RUN (energetic forward lean + bouncy stride)
-    reset_pose(arm_obj)
+    def walk(f):
+        _, hz, ul_r, ul_l, ll_r, ll_l, ua_r, ua_l, la_r, la_l, twist = wmap[f]
+        A.pose.bones["Hips"].location = Vector((0, 0, hz))
+        rot(A, "Hips", (2.0, twist * 1.4, twist * 2.0))
+        rot(A, "Spine", (2.5, -twist * 0.8, -twist * 1.4))
+        rot(A, "Head", (-1.5, twist * 0.6, -twist * 0.8))
+        rot(A, "UpperLegR", (ul_r, 0, 0))
+        rot(A, "LowerLegR", (-ll_r, 0, 0))
+        rot(A, "FootR", (ll_r * 0.35, 0, 0))
+        rot(A, "UpperLegL", (ul_l, 0, 0))
+        rot(A, "LowerLegL", (-ll_l, 0, 0))
+        rot(A, "FootL", (ll_l * 0.35, 0, 0))
+        rot(A, "UpperArmR", (ua_r, 0, -4))
+        rot(A, "LowerArmR", (la_r, 0, 0))
+        rot(A, "UpperArmL", (ua_l, 0, 4))
+        rot(A, "LowerArmL", (la_l, 0, 0))
+        # front hair rides forward with the forward-swinging arm (never back into the chest)
+        rot(A, "HairFrontR", (2.0 + max(0.0, ua_r) * 0.60, 0, 0))
+        rot(A, "HairFrontL", (2.0 + max(0.0, ua_l) * 0.60, 0, 0))
+        rot(A, "HairBack1", (-3.0 - hz * 60, 0, -twist * 1.6))
+        rot(A, "HairBack2", (-2.0 - hz * 80, 0, -twist * 2.2))
+    capture_clip(A, "Walk", [w[0] for w in walk_frames], walk, 33)
+
+    # ---------------- 3. RUN ----------------
     run_frames = [
-        (1,   0.00,  38, -36,  16,  52, -38,  40,  42, 34,  5),
-        (7,   0.07,   4,   6,  58,  10,   0,  -4,  38, 38,  0),
-        (13,  0.00, -36,  38,  52,  16,  40, -38,  34, 42, -5),
-        (19,  0.07,   6,   4,  10,  58,  -4,   0,  38, 38,  0),
-        (25,  0.00,  38, -36,  16,  52, -38,  40,  42, 34,  5),
+        (1,  0.00,  38, -36, 16, 52, -16,  34, 42, 34,  5),
+        (7,  0.07,   4,   6, 58, 10,   4,   2, 40, 40,  0),
+        (13, 0.00, -36,  38, 52, 16,  34, -16, 34, 42, -5),
+        (19, 0.07,   6,   4, 10, 58,   2,   4, 40, 40,  0),
+        (25, 0.00,  38, -36, 16, 52, -16,  34, 42, 34,  5),
     ]
-    for f, hz, ul_r, ul_l, ll_r, ll_l, ua_r, ua_l, la_r, la_l, twist in run_frames:
-        key_loc(arm_obj, "Hips", (0, 0, hz), f)
-        key_rot(arm_obj, "Hips", (6.0, twist * 1.6, twist * 2.5), f)
-        key_rot(arm_obj, "Spine", (7.0, -twist, -twist * 1.8), f)
-        key_rot(arm_obj, "Head", (-7.0, twist * 0.6, -twist * 0.8), f)
-        key_rot(arm_obj, "UpperLegR", (ul_r, 0, 0), f)
-        key_rot(arm_obj, "LowerLegR", (-ll_r, 0, 0), f)
-        key_rot(arm_obj, "UpperLegL", (ul_l, 0, 0), f)
-        key_rot(arm_obj, "LowerLegL", (-ll_l, 0, 0), f)
-        key_rot(arm_obj, "UpperArmR", (ua_r, -8, 0), f)
-        key_rot(arm_obj, "LowerArmR", (la_r, 0, 0), f)
-        key_rot(arm_obj, "UpperArmL", (ua_l, 8, 0), f)
-        key_rot(arm_obj, "LowerArmL", (la_l, 0, 0), f)
-        pose_fingers(arm_obj, "R", "fist", f)
-        pose_fingers(arm_obj, "L", "fist", f)
-        key_rot(arm_obj, "HairBack1", (20 + hz * 160, 0, -twist * 2.6), f)
-        key_rot(arm_obj, "HairBack2", (18 + hz * 200, 0, -twist * 3.4), f)
-    push_nla(arm_obj, "Run", 25)
+    rmap = {w[0]: w for w in run_frames}
 
-    # 4. JUMP & 5. LAND
-    reset_pose(arm_obj)
-    for f, t in [(1, 0.0), (10, 1.0), (20, 0.0)]:
-        key_loc(arm_obj, "Hips", (0, 0, 0.06 * t), f)
-        key_rot(arm_obj, "Spine", (-6 * t, 0, 0), f)
-        key_rot(arm_obj, "UpperArmR", (120 * t, -22 * t, 0), f)
-        key_rot(arm_obj, "LowerArmR", (18 * t, 0, 0), f)
-        key_rot(arm_obj, "UpperArmL", (120 * t,  22 * t, 0), f)
-        key_rot(arm_obj, "LowerArmL", (18 * t, 0, 0), f)
-        key_rot(arm_obj, "UpperLegR", (32 * t, 0, -6 * t), f)
-        key_rot(arm_obj, "LowerLegR", (-52 * t, 0, 0), f)
-        key_rot(arm_obj, "UpperLegL", (24 * t, 0, 6 * t), f)
-        key_rot(arm_obj, "LowerLegL", (-42 * t, 0, 0), f)
-        pose_fingers(arm_obj, "R", "open", f)
-        pose_fingers(arm_obj, "L", "open", f)
-        key_rot(arm_obj, "HairBack1", (28 * t, 0, 0), f)
-        key_rot(arm_obj, "HairBack2", (26 * t, 0, 0), f)
-    push_nla(arm_obj, "Jump", 20)
+    def run(f):
+        _, hz, ul_r, ul_l, ll_r, ll_l, ua_r, ua_l, la_r, la_l, twist = rmap[f]
+        A.pose.bones["Hips"].location = Vector((0, 0, hz))
+        rot(A, "Hips", (6.0, twist * 1.5, twist * 2.2))
+        rot(A, "Spine", (6.0, -twist, -twist * 1.6))
+        rot(A, "Head", (-6.0, twist * 0.6, -twist * 0.8))
+        rot(A, "UpperLegR", (ul_r, 0, 0))
+        rot(A, "LowerLegR", (-ll_r, 0, 0))
+        rot(A, "FootR", (ll_r * 0.3, 0, 0))
+        rot(A, "UpperLegL", (ul_l, 0, 0))
+        rot(A, "LowerLegL", (-ll_l, 0, 0))
+        rot(A, "FootL", (ll_l * 0.3, 0, 0))
+        rot(A, "UpperArmR", (ua_r, 0, -7))
+        rot(A, "LowerArmR", (la_r, 0, 0))
+        rot(A, "UpperArmL", (ua_l, 0, 7))
+        rot(A, "LowerArmL", (la_l, 0, 0))
+        rot(A, "HairFrontR", (3.0 + max(0.0, ua_r) * 0.65, 0, 0))
+        rot(A, "HairFrontL", (3.0 + max(0.0, ua_l) * 0.65, 0, 0))
+        rot(A, "HairBack1", (-8.0 - hz * 60, 0, -twist * 1.8))
+        rot(A, "HairBack2", (-6.0 - hz * 80, 0, -twist * 2.4))
+    capture_clip(A, "Run", [w[0] for w in run_frames], run, 25)
 
-    reset_pose(arm_obj)
-    for f, t in [(1, 0.0), (6, 1.0), (16, 0.0)]:
-        key_loc(arm_obj, "Hips", (0, 0, -0.09 * t), f)
-        key_rot(arm_obj, "Spine", (10 * t, 0, 0), f)
-        key_rot(arm_obj, "UpperLegR", (22 * t, 0, 0), f)
-        key_rot(arm_obj, "LowerLegR", (-38 * t, 0, 0), f)
-        key_rot(arm_obj, "UpperLegL", (22 * t, 0, 0), f)
-        key_rot(arm_obj, "LowerLegL", (-38 * t, 0, 0), f)
-        key_rot(arm_obj, "UpperArmR", (-14 * t, -14 * t, 0), f)
-        key_rot(arm_obj, "UpperArmL", (-14 * t,  14 * t, 0), f)
-        pose_fingers(arm_obj, "R", "relaxed", f)
-        pose_fingers(arm_obj, "L", "relaxed", f)
-        key_rot(arm_obj, "HairBack1", (16 * t, 0, 0), f)
-    push_nla(arm_obj, "Land", 16)
+    # ---------------- 4. JUMP ----------------
+    def jump(f):
+        t = {1: 0.0, 10: 1.0, 20: 0.0}[f]
+        A.pose.bones["Hips"].location = Vector((0, 0, 0.05 * t))
+        rot(A, "Spine", (-4 * t, 0, 0))
+        rot(A, "UpperLegR", (30 * t, 0, -4 * t))
+        rot(A, "LowerLegR", (-50 * t, 0, 0))
+        rot(A, "UpperLegL", (22 * t, 0, 4 * t))
+        rot(A, "LowerLegL", (-40 * t, 0, 0))
+        for suf, s in (("R", -1), ("L", 1)):
+            solve_arm(A, suf,
+                      wrist=(s * (0.50 + 0.14 * t), -0.03 - 0.05 * t, 0.925 + 0.42 * t),
+                      pole=(s * 0.4, 1.0, -0.2),
+                      finger_dir=(s * (0.22 + 0.5 * t), -0.06, -1.0 + 1.6 * t),
+                      palm_dir=(-s * (1.0 - t), 0.1, 0.0) if t < 0.5 else (0, -1.0, 0.1))
+        rot(A, "HairBack1", (-14 * t, 0, 0))
+        rot(A, "HairBack2", (-12 * t, 0, 0))
+        rot(A, "HairFrontR", (6 * t, 0, 0))
+        rot(A, "HairFrontL", (6 * t, 0, 0))
+    capture_clip(A, "Jump", [1, 10, 20], jump, 20)
 
-    # 6. INTERACT (friendly pet / wave reach)
-    reset_pose(arm_obj)
-    for f, t in [(1, 0.0), (10, 1.0), (18, 0.8), (26, 0.0)]:
-        key_rot(arm_obj, "Spine", (8 * t, 0, 0), f)
-        key_rot(arm_obj, "UpperArmR", (58 * t, -10 * t, 12 * t), f)
-        key_rot(arm_obj, "LowerArmR", (32 * t, 0, 0), f)
-        pose_fingers(arm_obj, "R", "open", f)
-        pose_fingers(arm_obj, "L", "relaxed", f)
-    push_nla(arm_obj, "Interact", 26)
+    # ---------------- 5. LAND ----------------
+    def land(f):
+        t = {1: 0.0, 6: 1.0, 16: 0.0}[f]
+        A.pose.bones["Hips"].location = Vector((0, 0, -0.08 * t))
+        rot(A, "Spine", (8 * t, 0, 0))
+        rot(A, "UpperLegR", (22 * t, 0, 0))
+        rot(A, "LowerLegR", (-38 * t, 0, 0))
+        rot(A, "UpperLegL", (22 * t, 0, 0))
+        rot(A, "LowerLegL", (-38 * t, 0, 0))
+        relaxed_arm(A, "R", 0.0, 0.06 * t)
+        relaxed_arm(A, "L", 0.0, 0.06 * t)
+        rot(A, "HairBack1", (-6 * t, 0, 0))
+        rot(A, "HairFrontR", (4 * t, 0, 0))
+        rot(A, "HairFrontL", (4 * t, 0, 0))
+    capture_clip(A, "Land", [1, 6, 16], land, 16)
 
-    # 7. POSE_PEACE — *** EXACT IMAGE 1 HERO POSE (media_1797231815335_6236ac3f.jpg) ***
-    # Local bone axes on UpperArmR: +X = forward-lift, -Z = abduct OUTWARD-UP to viewer's left (-X_world)!
-    # Raised right elbow OUT to viewer's left (-X), forearm angled UP-INWARD bringing crisp 5-finger V PEACE SIGN
-    # right beside her right cheek & glasses with palm/V cleanly visible to camera + cute head tilt!
-    reset_pose(arm_obj)
-    for f, b in [(1, 0.0), (20, 1.0), (40, 0.0)]:
-        key_loc(arm_obj, "Hips", (0, 0, 0.008 * b), f)
-        key_rot(arm_obj, "Hips", (0, -2.5, -3.5), f)
-        key_rot(arm_obj, "Spine", (1.0, 2.0, 2.0), f)
-        key_rot(arm_obj, "Chest", (-1.0, 2.5, 2.0), f)
-        # Cute gentle head tilt right toward the raised peace-sign hand (exact Image 1!)
-        key_rot(arm_obj, "Head", (2.0 + 1.2 * b, -11.5 - 1.5 * b, -4.0), f)
+    # ---------------- 6. INTERACT (friendly reach / pet) ----------------
+    def interact(f):
+        t = {1: 0.0, 10: 1.0, 18: 0.85, 26: 0.0}[f]
+        rot(A, "Spine", (9 * t, 0, 0))
+        rot(A, "Chest", (3 * t, 0, 0))
+        rot(A, "Head", (6 * t, 0, 0))
+        solve_arm(A, "R",
+                  wrist=(-0.50 - 0.02 * t, -0.03 - 0.40 * t, 0.925 + 0.24 * t),
+                  pole=(-0.6, 0.8, -0.3),
+                  finger_dir=(-0.22 * (1 - t), -0.06 - 0.9 * t, -1.0 + 0.6 * t),
+                  palm_dir=(1.0 - t, 0.1, -1.0 * t))
+        relaxed_arm(A, "L")
+        rot(A, "HairFrontR", (2 + 10 * t, 0, -6 * t))
+    capture_clip(A, "Interact", [1, 10, 18, 26], interact, 26)
 
-        # Raised Right Arm (-X, viewer's left):
-        # -Z on UpperArmR swings elbow OUTWARD to viewer's left; -Z on LowerArmR bends forearm UP-INWARD right beside cheek!
-        key_rot(arm_obj, "ShoulderR", (4, 0, -8), f)
-        key_rot(arm_obj, "UpperArmR", (28, 6, -54 - 1.5 * b), f)
-        key_rot(arm_obj, "LowerArmR", (22, 16, -118 - 2.0 * b), f)
-        key_rot(arm_obj, "HandR",     (-10, -14, -6), f)
-        pose_fingers(arm_obj, "R", "peace", f)
+    # ---------------- 7..14 POSES (IK) ----------------
+    def body_breath(b, lean=0.0):
+        A.pose.bones["Hips"].location = Vector((0, 0, 0.006 * b))
+        rot(A, "Spine", (0.8 * b + lean, 0, 0))
+        rot(A, "Chest", (-0.6 * b, 0, 0))
 
-        # Opposite Left Arm (+X, viewer's right): hanging naturally slightly outward showing silver wristwatch!
-        key_rot(arm_obj, "ShoulderL", (0, 0, 4), f)
-        key_rot(arm_obj, "UpperArmL", (6, 4, 16 + 1.0 * b), f)
-        key_rot(arm_obj, "LowerArmL", (10, 0, 0), f)
-        key_rot(arm_obj, "HandL",     (4, 0, -4), f)
-        pose_fingers(arm_obj, "L", "relaxed", f)
+    def pose_clip(name, setter, frames=(1, 20, 40)):
+        bmap = {frames[0]: 0.0, frames[1]: 1.0, frames[2]: 0.0}
+        capture_clip(A, name, list(frames), lambda f: setter(bmap[f]), frames[-1])
 
-        # Relaxed stable collectible stance matching Image 1's slight wide-leg poise!
-        key_rot(arm_obj, "UpperLegR", (-2, -4, 3), f)
-        key_rot(arm_obj, "UpperLegL", (2,   5, -3), f)
+    # 7. PEACE — reference hero pose: right hand raised beside the cheek, V fingers up,
+    #    palm (curled fingers + thumb) facing the camera, cute head tilt toward the hand.
+    def peace(b):
+        body_breath(b)
+        rot(A, "Hips", (0, -2.0, -2.5))
+        rot(A, "Chest", (-0.6 * b, 2.0, 1.5))
+        rot(A, "Head", (3.0 + 0.8 * b, -4.0, 7.0))
+        solve_arm(A, "R",
+                  wrist=(-0.45, -0.37, 1.60 + 0.004 * b),
+                  pole=(-1.0, 0.15, -0.55),
+                  finger_dir=(-0.10, -0.04, 1.0),
+                  palm_dir=(0.10, -1.0, 0.0))
+        relaxed_arm(A, "L", b, 0.03)
+        rot(A, "UpperLegR", (-2, -4, 3))
+        rot(A, "UpperLegL", (2, 5, -3))
+        loc_world(A, "HairFrontR", (0.05, -0.015, 0.0))
+        rot(A, "HairFrontR", (3.0, 0, 6.0))
+        rot(A, "HairBack1", (-2.0 - b, 0, 2.0))
+    pose_clip("Pose_Peace", peace)
 
-        key_rot(arm_obj, "HairBack1", (4 + 2.0 * b, 5, 3), f)
-        key_rot(arm_obj, "HairBack2", (3 + 2.5 * b, 6, 4), f)
-        key_rot(arm_obj, "HairFrontR", (2, -3, 0), f)
-        key_rot(arm_obj, "HairFrontL", (4,  4, 0), f)
-    push_nla(arm_obj, "Pose_Peace", 40)
+    # 8. CUTE — fists by the cheeks, elbows out, head tilt (pout face in game)
+    def cute(b):
+        body_breath(b)
+        rot(A, "Head", (5.0, 0.0, -6.0 - b))
+        for suf, s in (("R", -1), ("L", 1)):
+            solve_arm(A, suf,
+                      wrist=(s * 0.52, -0.25, 1.56 + 0.005 * b),
+                      pole=(s * 1.0, 0.35, -0.6),
+                      finger_dir=(-s * 0.15, -0.10, 1.0),
+                      palm_dir=(-s * 0.55, 0.85, 0.0))
+        rot(A, "HairBack1", (-2.0 - b, 0, 0))
+    pose_clip("Pose_Cute", cute)
 
-    # 8. POSE_CUTE (adorable dual-fist cheek pout!)
-    reset_pose(arm_obj)
-    for f, b in [(1, 0.0), (20, 1.0), (40, 0.0)]:
-        key_rot(arm_obj, "Head", (5, 11 + 2 * b, -4), f)
-        key_rot(arm_obj, "UpperArmR", (52, -14, 18), f)
-        key_rot(arm_obj, "LowerArmR", (102, 18, 22), f)
-        key_rot(arm_obj, "UpperArmL", (52,  14, -18), f)
-        key_rot(arm_obj, "LowerArmL", (102, -18, -22), f)
-        pose_fingers(arm_obj, "R", "fist", f)
-        pose_fingers(arm_obj, "L", "fist", f)
-        key_rot(arm_obj, "HairBack1", (5 + 2 * b, 0, 2 * b), f)
-    push_nla(arm_obj, "Pose_Cute", 40)
+    # 9. ROCK — both rock-on hands raised, elbows out
+    def rock(b):
+        body_breath(b)
+        rot(A, "Head", (-3.0, 0.0, 4.0 + b))
+        for suf, s in (("R", -1), ("L", 1)):
+            solve_arm(A, suf,
+                      wrist=(s * 0.64, -0.20, 1.70 + 0.01 * b),
+                      pole=(s * 1.0, 0.45, -0.75),
+                      finger_dir=(s * 0.18, -0.10, 1.0),
+                      palm_dir=(0.0, -1.0, 0.0))
+        rot(A, "HairBack1", (-3.0 - b, 0, 0))
+    pose_clip("Pose_Rock", rock)
 
-    # 9. POSE_ROCK (energetic rock-on fingers!)
-    reset_pose(arm_obj)
-    for f, b in [(1, 0.0), (20, 1.0), (40, 0.0)]:
-        key_rot(arm_obj, "Head", (-3, -8, 6), f)
-        key_rot(arm_obj, "UpperArmR", (62, -24, -8), f)
-        key_rot(arm_obj, "LowerArmR", (82 + 4 * b, 10, 6), f)
-        key_rot(arm_obj, "UpperArmL", (45,  22, 10), f)
-        key_rot(arm_obj, "LowerArmL", (75 + 4 * b, -10, -6), f)
-        pose_fingers(arm_obj, "R", "rock", f)
-        pose_fingers(arm_obj, "L", "rock", f)
-    push_nla(arm_obj, "Pose_Rock", 40)
+    # 10. WAVE — right hand up beside the head, open palm to camera, waving
+    def wave_set(w):
+        body_breath(0.5)
+        rot(A, "Head", (2.0, 4.0, -4.0))
+        ang = math.radians(16.0 * w)
+        solve_arm(A, "R",
+                  wrist=(-0.62, -0.16, 1.72),
+                  pole=(-1.0, 0.35, -0.7),
+                  finger_dir=(-math.sin(ang) - 0.06, -0.05, math.cos(ang)),
+                  palm_dir=(0.0, -1.0, 0.0))
+        relaxed_arm(A, "L", 0.5)
+    wmap2 = {1: -1.0, 10: 1.0, 20: -1.0, 30: 1.0, 40: -1.0}
+    capture_clip(A, "Pose_Wave", [1, 10, 20, 30, 40], lambda f: wave_set(wmap2[f]), 40)
 
-    # 10. POSE_WAVE (cheerful high open-hand wave!)
-    reset_pose(arm_obj)
-    for f, w in [(1, -1.0), (10, 1.0), (20, -1.0), (30, 1.0), (40, -1.0)]:
-        key_rot(arm_obj, "Head", (2, 7, -3), f)
-        key_rot(arm_obj, "UpperArmR", (118, -28, -10), f)
-        key_rot(arm_obj, "LowerArmR", (28, 18 * w, 10 * w), f)
-        key_rot(arm_obj, "HandR",     (0, 16 * w, 0), f)
-        key_rot(arm_obj, "UpperArmL", (6, 12, 0), f)
-        pose_fingers(arm_obj, "R", "open", f)
-        pose_fingers(arm_obj, "L", "relaxed", f)
-    push_nla(arm_obj, "Pose_Wave", 40)
+    # 11. SIT — seated, hands resting on the thighs
+    def sit(b):
+        A.pose.bones["Hips"].location = Vector((0, 0.04, -0.34))
+        rot(A, "Spine", (-4, 0, 0))
+        rot(A, "Head", (3, 3 * b, 0))
+        rot(A, "UpperLegR", (82, 0, -5))
+        rot(A, "LowerLegR", (-80, 0, 0))
+        rot(A, "FootR", (-2, 0, 0))
+        rot(A, "UpperLegL", (82, 0, 5))
+        rot(A, "LowerLegL", (-80, 0, 0))
+        rot(A, "FootL", (-2, 0, 0))
+        _update()
+        for suf, s in (("R", -1), ("L", 1)):
+            solve_arm(A, suf,
+                      wrist=(s * 0.31, -0.30, 0.74 + 0.004 * b),
+                      pole=(s * 0.9, 0.5, -0.2),
+                      finger_dir=(-s * 0.15, -1.0, -0.35),
+                      palm_dir=(0.0, 0.0, -1.0))
+        rot(A, "HairBack1", (-2.0, 0, 0))
+    pose_clip("Pose_Sit", sit)
 
-    # 11. POSE_SIT (cozy seated pose!)
-    reset_pose(arm_obj)
-    for f, b in [(1, 0.0), (20, 1.0), (40, 0.0)]:
-        key_loc(arm_obj, "Hips", (0, 0.04, -0.34), f)
-        key_rot(arm_obj, "Spine", (-4, 0, 0), f)
-        key_rot(arm_obj, "Head", (3, 4 * b, 0), f)
-        key_rot(arm_obj, "UpperLegR", (82, 0, -6), f)
-        key_rot(arm_obj, "LowerLegR", (-78, 0, 0), f)
-        key_rot(arm_obj, "UpperLegL", (82, 0, 6), f)
-        key_rot(arm_obj, "LowerLegL", (-78, 0, 0), f)
-        key_rot(arm_obj, "UpperArmR", (24, -10, 10), f)
-        key_rot(arm_obj, "LowerArmR", (32, 0, 0), f)
-        key_rot(arm_obj, "UpperArmL", (24,  10, -10), f)
-        key_rot(arm_obj, "LowerArmL", (32, 0, 0), f)
-        pose_fingers(arm_obj, "R", "relaxed", f)
-        pose_fingers(arm_obj, "L", "relaxed", f)
-    push_nla(arm_obj, "Pose_Sit", 40)
+    # 12. THINK — fist under the chin, other arm folded across the waist
+    def think(b):
+        body_breath(b)
+        rot(A, "Head", (5.0, -6.0, 5.0 + b))
+        loc_world(A, "HairFrontR", (-0.04, -0.03, 0.02))
+        rot(A, "HairFrontR", (6.0, 0, -6.0))
+        loc_world(A, "HairFrontL", (0.03, -0.04, 0.0))
+        rot(A, "HairFrontL", (8.0, 0, 0))
+        solve_arm(A, "R",
+                  wrist=(-0.12, -0.42, 1.43 + 0.004 * b),
+                  pole=(-0.5, -0.4, -1.0),
+                  finger_dir=(0.10, 0.15, 1.0),
+                  palm_dir=(0.25, 1.0, 0.0))
+        solve_arm(A, "L",
+                  wrist=(0.02, -0.42, 1.12),
+                  pole=(1.0, -0.35, -0.7),
+                  finger_dir=(-1.0, -0.15, 0.10),
+                  palm_dir=(0.0, 0.25, 1.0))
+    pose_clip("Pose_Think", think)
 
-    # 12. POSE_THINK
-    reset_pose(arm_obj)
-    for f, b in [(1, 0.0), (20, 1.0), (40, 0.0)]:
-        key_rot(arm_obj, "Head", (4, 12, -5), f)
-        key_rot(arm_obj, "UpperArmR", (56, -12, 22), f)
-        key_rot(arm_obj, "LowerArmR", (112, 16, 20), f)
-        key_rot(arm_obj, "UpperArmL", (24, 14, -22), f)
-        key_rot(arm_obj, "LowerArmL", (72, -16, -24), f)
-        pose_fingers(arm_obj, "R", "relaxed", f)
-        pose_fingers(arm_obj, "L", "relaxed", f)
-    push_nla(arm_obj, "Pose_Think", 40)
+    # 13. YAY — both arms up in a happy V, open palms forward
+    def yay(f):
+        b = {1: 0.0, 15: 1.0, 30: 0.0}[f]
+        A.pose.bones["Hips"].location = Vector((0, 0, 0.035 * b))
+        rot(A, "Head", (-5.0, 0, 0))
+        for suf, s in (("R", -1), ("L", 1)):
+            solve_arm(A, suf,
+                      wrist=(s * 0.66, -0.10, 1.93 + 0.02 * b),
+                      pole=(s * 1.0, 0.4, -0.6),
+                      finger_dir=(s * 0.35, -0.05, 1.0),
+                      palm_dir=(0.0, -1.0, 0.0))
+        rot(A, "HairBack1", (-6 * b - 2, 0, 0))
+        rot(A, "HairBack2", (-5 * b, 0, 0))
+    capture_clip(A, "Pose_Yay", [1, 15, 30], yay, 30)
 
-    # 13. POSE_YAY
-    reset_pose(arm_obj)
-    for f, b in [(1, 0.0), (15, 1.0), (30, 0.0)]:
-        key_loc(arm_obj, "Hips", (0, 0, 0.04 * b), f)
-        key_rot(arm_obj, "Head", (-6, 0, 0), f)
-        key_rot(arm_obj, "UpperArmR", (142, -22, -8), f)
-        key_rot(arm_obj, "LowerArmR", (14, 0, 0), f)
-        key_rot(arm_obj, "UpperArmL", (142,  22, 8), f)
-        key_rot(arm_obj, "LowerArmL", (14, 0, 0), f)
-        pose_fingers(arm_obj, "R", "open", f)
-        pose_fingers(arm_obj, "L", "open", f)
-        key_rot(arm_obj, "HairBack1", (16 * b, 0, 0), f)
-    push_nla(arm_obj, "Pose_Yay", 30)
-
-    # 14. POSE_LOVE
-    reset_pose(arm_obj)
-    for f, b in [(1, 0.0), (20, 1.0), (40, 0.0)]:
-        key_rot(arm_obj, "Head", (4, -10, 4), f)
-        key_rot(arm_obj, "UpperArmR", (46, -8, 28), f)
-        key_rot(arm_obj, "LowerArmR", (96, 18, 26), f)
-        key_rot(arm_obj, "UpperArmL", (46,  8, -28), f)
-        key_rot(arm_obj, "LowerArmL", (96, -18, -26), f)
-        pose_fingers(arm_obj, "R", "open", f)
-        pose_fingers(arm_obj, "L", "open", f)
-    push_nla(arm_obj, "Pose_Love", 40)
+    # 14. LOVE — both open hands cupping the cheeks (aww!)
+    def love(b):
+        body_breath(b)
+        rot(A, "Head", (4.0, 0, 3.0 * b))
+        loc_world(A, "HairFrontR", (0.05, -0.03, 0.02))
+        loc_world(A, "HairFrontL", (-0.05, -0.03, 0.02))
+        rot(A, "HairFrontR", (6.0, 0, 6.0))
+        rot(A, "HairFrontL", (6.0, 0, -6.0))
+        for suf, s in (("R", -1), ("L", 1)):
+            solve_arm(A, suf,
+                      wrist=(s * 0.40, -0.40, 1.56 + 0.004 * b),
+                      pole=(s * 1.0, 0.0, -0.8),
+                      finger_dir=(-s * 0.25, 0.05, 1.0),
+                      palm_dir=(-s * 0.55, 0.85, 0.0))
+    pose_clip("Pose_Love", love)
 
     reset_pose(arm_obj)
     bpy.ops.object.mode_set(mode='OBJECT')
+
+
+# =========================================================================
+#  VISIBILITY HELPERS / STUDIO / RENDER / EXPORT
+# =========================================================================
+def set_visible(name, vis):
+    o = bpy.data.objects.get(name)
+    if o:
+        o.hide_viewport = not vis
+        o.hide_render = not vis
+
+
+def apply_default_visibility():
+    for n in TOGGLE_MESHES:
+        set_visible(n, n in DEFAULT_VISIBLE)
+
+
+def apply_pose_hands(pose_name):
+    apply_default_visibility()
+    for suf, mesh in POSE_HANDS.get(pose_name, {}).items():
+        set_visible(f"SM_Revva_Hand_{suf}", False)
+        set_visible(mesh, True)
 
 
 def ensure_studio_rig():
@@ -707,53 +760,50 @@ def ensure_studio_rig():
     return cam
 
 
+def show_action(arm_obj, act_name, frame):
+    ad = arm_obj.animation_data
+    for tr in ad.nla_tracks:
+        tr.mute = True
+    ad.action = bpy.data.actions.get(act_name) if act_name else None
+    apply_pose_hands(act_name or "")
+    bpy.context.scene.frame_set(frame)
+
+
 def render_checkpoint3_and_export(arm_obj):
     cam = ensure_studio_rig()
     scene = bpy.context.scene
 
     def render_action_shot(fname, act_name, frame, cam_loc, look_at, res=(640, 860)):
         scene.render.resolution_x, scene.render.resolution_y = res
-        arm_obj.animation_data.action = bpy.data.actions.get(act_name)
-        scene.frame_set(frame)
+        show_action(arm_obj, act_name, frame)
         cam.location = Vector(cam_loc)
         cam.rotation_euler = (Vector(look_at) - cam.location).to_track_quat('-Z', 'Y').to_euler()
         scene.render.filepath = os.path.join(OUT_DIR, fname)
         bpy.ops.render.render(write_still=True)
 
-    # 1. EXACT IMAGE 1 HERO POSE COMPARISON SHOT!
-    render_action_shot("cp3_hero_peace.png",       "Pose_Peace", 20, (0.0, -3.85, 1.20), (0.0, 0.0, 1.13), (640, 880))
-    # 2. MACRO CLOSE-UP OF 5-FINGER PEACE HAND + FACE + GLASSES + BRACELET!
-    render_action_shot("cp3_peace_hand_close.png", "Pose_Peace", 20, (-0.32, -2.05, 1.72), (-0.18, -0.08, 1.68), (640, 640))
-    # 3. CHUNKY WHITE & PALE PINK SNEAKERS + WIDE JEANS CLOSE-UP!
-    render_action_shot("cp3_sneakers_close.png",   "Pose_Peace", 20, (0.0, -2.10, 0.42), (0.0, -0.05, 0.35), (640, 540))
-    # 4. WALK 3/4 DEFORMATION TEST!
-    render_action_shot("cp3_walk_3q.png",          "Walk",        1, (-2.1, -3.25, 1.25), (0.0, 0.0, 1.10), (640, 800))
-    # 5. BACK VIEW IN IDLE!
-    render_action_shot("cp3_back.png",             "Idle",        1, (0.0,  3.85, 1.20), (0.0, 0.0, 1.13), (640, 840))
+    render_action_shot("cp8_hero_peace.png",       "Pose_Peace", 20, (0.0, -3.85, 1.20), (0.0, 0.0, 1.13), (640, 880))
+    render_action_shot("cp8_peace_hand_close.png", "Pose_Peace", 20, (-0.32, -2.05, 1.72), (-0.22, -0.08, 1.66), (640, 640))
+    render_action_shot("cp8_idle_front.png",       "Idle",        1, (0.0, -3.85, 1.20), (0.0, 0.0, 1.13), (640, 860))
+    render_action_shot("cp8_walk_3q.png",          "Walk",        1, (-2.1, -3.25, 1.25), (0.0, 0.0, 1.10), (640, 800))
+    render_action_shot("cp8_back.png",             "Idle",        1, (0.0,  3.85, 1.20), (0.0, 0.0, 1.13), (640, 840))
 
-    # Reset cleanly to bind pose before saving .blend and exporting GLB!
-    arm_obj.animation_data.action = None
+    # Back to bind pose, all NLA tracks live for the exporter
+    ad = arm_obj.animation_data
+    ad.action = None
     bpy.context.view_layer.objects.active = arm_obj
     bpy.ops.object.mode_set(mode='POSE')
     reset_pose(arm_obj)
     bpy.ops.object.mode_set(mode='OBJECT')
+    for tr in ad.nla_tracks:
+        tr.mute = False
 
-    # Unmute all NLA tracks so glTF exporter writes ALL 14 skeletal actions cleanly!
-    if arm_obj.animation_data:
-        for tr in arm_obj.animation_data.nla_tracks:
-            tr.mute = False
-
-    # Make SM_Revva_EyesOpen3D visible in export (Three.js toggles closed vs open 3D eyes cleanly,
-    # keeping EyesClosed3D visible by default to match Image 1!)
-    eo = bpy.data.objects.get("SM_Revva_EyesOpen3D")
-    if eo:
-        eo.hide_viewport = False
-        eo.hide_render = False
-
-    # Save full production .blend file!
+    # Default look for the saved .blend (Normal eyes + mitten hands)
+    apply_default_visibility()
     bpy.ops.wm.save_as_mainfile(filepath=SAVE_BLEND_PATH)
 
-    # Select ONLY character meshes + armature (exclude preview lights/camera!) for clean game-ready GLB export!
+    # Export: every toggle mesh must be visible/selectable so the game can switch them
+    for n in TOGGLE_MESHES:
+        set_visible(n, True)
     bpy.ops.object.select_all(action='DESELECT')
     for o in bpy.data.objects:
         if o.type in ('MESH', 'ARMATURE'):
@@ -776,13 +826,20 @@ def render_checkpoint3_and_export(arm_obj):
         export_draco_mesh_compression_enable=False,
     )
 
-    # Leave live Blender viewport posed cleanly in Image 1's iconic Hero Peace Pose for the user!
-    if eo:
-        eo.hide_viewport = True
-        eo.hide_render = True
-    arm_obj.animation_data.action = bpy.data.actions.get("Pose_Peace")
-    scene.frame_set(20)
+    # Leave the live viewport in the hero peace pose
+    show_action(arm_obj, "Pose_Peace", 20)
     cam.location = Vector((0.0, -3.85, 1.20))
     cam.rotation_euler = (Vector((0.0, 0.0, 1.13)) - cam.location).to_track_quat('-Z', 'Y').to_euler()
-
     return os.path.getsize(EXPORT_GLB_PATH)
+
+
+def build_all():
+    """Full V8 rebuild: head/hair -> body/clothes -> rig/weights -> clips -> renders -> GLB."""
+    import importlib
+    import hero_stage1_head_hair as s1
+    import hero_stage2_body_clothes as s2
+    s1.build_stage1()
+    arm_coords = s2.build_stage2()
+    arm = build_rig_and_weights(arm_coords)
+    build_all_animations(arm)
+    return arm
