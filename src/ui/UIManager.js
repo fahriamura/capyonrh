@@ -114,7 +114,6 @@ export class UIManager {
 
       photoModal: document.getElementById('photo-modal'),
       polaroidImg: document.getElementById('polaroid-img'),
-      polaroidCaption: document.getElementById('polaroid-caption'),
       btnDownloadPhoto: document.getElementById('btn-download-photo'),
       btnClosePhoto: document.getElementById('btn-close-photo'),
       btnClosePhoto2: document.getElementById('btn-close-photo-2'),
@@ -762,43 +761,10 @@ export class UIManager {
   _openSouvenirPhoto() {
     if (!this.engine) return;
     this.engine.setModalPaused(true);
-    const rawDataUrl = this.engine.captureSouvenirPhoto();
-    const timeLabels = { day: 'Siang', sunrise: 'Sunrise', sunset: 'Sunset', night: 'Malam' };
-    const tLabel = timeLabels[this.engine.getTimeOfDay()] || 'Siang';
-    const cname = this.engine.capybaraNamed ? this.engine.capybaraName : 'Capybara';
-    const caption = `${this.getPlayerName()} & ${cname} · Pulau Capybara (${tLabel})`;
-    this.el.polaroidCaption.textContent = caption;
-
-    const img = new Image();
-    img.onload = () => {
-      const pad = 28;
-      const bottomBar = 96;
-      const w = 960;
-      const h = Math.round((img.height / img.width) * w);
-      const c = document.createElement('canvas');
-      c.width = w + pad * 2;
-      c.height = h + pad + bottomBar;
-      const ctx = c.getContext('2d');
-
-      // Warm vintage Polaroid ivory card
-      ctx.fillStyle = '#faf5ec';
-      ctx.fillRect(0, 0, c.width, c.height);
-
-      ctx.drawImage(img, pad, pad, w, h);
-      ctx.strokeStyle = '#e5dac9';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(pad, pad, w, h);
-
-      ctx.fillStyle = '#473930';
-      ctx.font = '600 34px "Cormorant Garamond", Georgia, serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(caption, c.width / 2, h + pad + 58);
-
-      const finalUrl = c.toDataURL('image/png');
-      this.el.polaroidImg.src = finalUrl;
-      this.el.btnDownloadPhoto.href = finalUrl;
-      this.el.photoModal.classList.remove('hidden');
-    };
-    img.src = rawDataUrl;
+    // Pure photo: exactly what the camera sees — no frame, no caption
+    const photoUrl = this.engine.captureSouvenirPhoto();
+    this.el.polaroidImg.src = photoUrl;
+    this.el.btnDownloadPhoto.href = photoUrl;
+    this.el.photoModal.classList.remove('hidden');
   }
 }

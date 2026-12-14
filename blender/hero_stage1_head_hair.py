@@ -730,8 +730,8 @@ def build_stage1():
     #     - PLUS toggleable 3D Open Eyes for interactive game expressions!
     # =====================================================================
     # 2A. 3D Closed Smiling Eyes (Exact Image 1 Hero Look: bold crisp happy arches + cute winged outer lashes!)
-    closed_eye_parts = []
-    for side, suf in [(-1, "R"), (1, "L")]:
+    def build_closed_eye(side, suf, tag="EyeClosed"):
+        parts = []
         cx = side * 0.116
         cz = 1.872
         pts_eye = []
@@ -748,9 +748,7 @@ def build_stage1():
             ey = head_front_y(ex, ez) - 0.0055
             pts_eye.append((ex, ey, ez))
             rads_eye.append(0.0046 + 0.0068 * math.sin(t * math.pi))
-        closed_eye_parts.append(
-            sweep_tube(f"EyeClosedArch_{suf}", pts_eye, rads_eye, mat_lash, col_head, segs=10, n_samples=18)
-        )
+        parts.append(sweep_tube(f"{tag}Arch_{suf}", pts_eye, rads_eye, mat_lash, col_head, segs=10, n_samples=18))
         # Cute small secondary outer wing tick matching Image 1's playful smiling lash!
         w0 = pts_eye[-2]
         w_pts = [
@@ -758,33 +756,33 @@ def build_stage1():
             (w0[0] + side * 0.014, w0[1] + 0.001, w0[2] - 0.004),
             (w0[0] + side * 0.022, w0[1] + 0.003, w0[2] - 0.001),
         ]
-        closed_eye_parts.append(
-            sweep_tube(f"EyeClosedWing_{suf}", w_pts, [0.0052, 0.0042, 0.0020], mat_lash, col_head, segs=8, n_samples=8)
-        )
+        parts.append(sweep_tube(f"{tag}Wing_{suf}", w_pts, [0.0052, 0.0042, 0.0020], mat_lash, col_head, segs=8, n_samples=8))
         # Sculpted soft skin upper-eyelid ridge hugging right above the closed lash arc!
-        pts_lid = []
-        for ex, ey, ez in pts_eye[1:-1]:
-            pts_lid.append((ex, ey + 0.004, ez + 0.012))
-        closed_eye_parts.append(
-            sweep_tube(f"EyeClosedLidRidge_{suf}", pts_lid, [0.003, 0.0055, 0.0062, 0.0065, 0.0065, 0.0062, 0.0055, 0.004, 0.003], mat_skin, col_head, segs=8, n_samples=12)
+        pts_lid = [(ex, ey + 0.004, ez + 0.012) for ex, ey, ez in pts_eye[1:-1]]
+        parts.append(
+            sweep_tube(f"{tag}LidRidge_{suf}", pts_lid, [0.003, 0.0055, 0.0062, 0.0065, 0.0065, 0.0062, 0.0055, 0.004, 0.003], mat_skin, col_head, segs=8, n_samples=12)
         )
+        return parts
+
+    closed_eye_parts = []
+    for side, suf in [(-1, "R"), (1, "L")]:
+        closed_eye_parts += build_closed_eye(side, suf)
     eyes_closed_3d = join_objs(closed_eye_parts, "SM_Revva_EyesClosed3D", col_head)
 
     # 2B. 3D Sculpted Eyebrows (clean smooth dark arches right above glasses top bar!)
-    brow_parts = []
-    for side, suf in [(-1, "R"), (1, "L")]:
+    def build_brow(side, suf, tag="Brow", dz=0.0, arch=0.012, inner_dz=0.0, outer_dz=-0.004):
         cx = side * 0.114
-        cz = 1.946
+        cz = 1.946 + dz
         pts_b = []
         for k in range(7):
-            t = k / 6.0
+            t = k / 6.0                                   # 0 = inner end, 1 = outer end
             bx = cx + side * (-0.052 + 0.106 * t)
-            bz = cz + 0.012 * math.sin(t * math.pi) - 0.004 * t
+            bz = cz + arch * math.sin(t * math.pi) + outer_dz * t + inner_dz * (1.0 - t) ** 1.5
             by = head_front_y(bx, bz) - 0.0035
             pts_b.append((bx, by, bz))
-        brow_parts.append(
-            sweep_tube(f"Brow_{suf}", pts_b, [0.0038, 0.0058, 0.0066, 0.0068, 0.0062, 0.0048, 0.0030], mat_lash, col_head, segs=8, n_samples=14)
-        )
+        return sweep_tube(f"{tag}_{suf}", pts_b, [0.0038, 0.0058, 0.0066, 0.0068, 0.0062, 0.0048, 0.0030], mat_lash, col_head, segs=8, n_samples=14)
+
+    brow_parts = [build_brow(side, suf) for side, suf in [(-1, "R"), (1, "L")]]
     brows_3d = join_objs(brow_parts, "SM_Revva_Brows3D", col_head)
 
     # 2C. 3D Sculpted Gentle Cute Smiling Mouth (centered cleanly below the 3D button nose!)
@@ -810,11 +808,20 @@ def build_stage1():
     #     Big glossy dark-brown oval eyes (no white sclera ring, chibi style), warm lighter-brown
     #     lower gradient, deep pupil, big upper-left catchlight + small lower-right sparkle,
     #     and a soft dark upper lash line with a tiny outer flick — exactly like "Normal".
-    def face_frame(x, z):
+    def face_y_full(x, z_world):
+        """head_front_y + the button-nose and smile-cushion bumps (needed for anything placed on the mouth)."""
+        lz = z_world - 1.88
+        py = head_front_y(x, z_world)
+        py -= 0.022 * math.exp(-((x / 0.026) ** 2 + ((lz + 0.038) / 0.022) ** 2))
+        py -= 0.007 * math.exp(-((x / 0.045) ** 2 + ((lz + 0.095) / 0.026) ** 2))
+        return py
+
+    def face_frame(x, z, full=False):
         e = 0.002
-        y0 = head_front_y(x, z)
-        b = (head_front_y(x + e, z) - head_front_y(x - e, z)) / (2 * e)
-        a = (head_front_y(x, z + e) - head_front_y(x, z - e)) / (2 * e)
+        fy = face_y_full if full else head_front_y
+        y0 = fy(x, z)
+        b = (fy(x + e, z) - fy(x - e, z)) / (2 * e)
+        a = (fy(x, z + e) - fy(x, z - e)) / (2 * e)
         P = Vector((x, y0, z))
         n = Vector((b, -1.0, a)).normalized()          # outward (towards camera)
         right = Vector((1.0, b, 0.0)).normalized()
@@ -822,8 +829,8 @@ def build_stage1():
         up = n.cross(right).normalized()
         return P, right, up, n
 
-    def face_ellipsoid(name, ex, ez, rx, rz, depth, push, mat, segs=20, rings=14):
-        P, right, up, n = face_frame(ex, ez)
+    def face_ellipsoid(name, ex, ez, rx, rz, depth, push, mat, segs=20, rings=14, full=False):
+        P, right, up, n = face_frame(ex, ez, full)
         me = bpy.data.meshes.new(name + "_Mesh")
         ob = bpy.data.objects.new(name, me)
         link_to_collection(ob, col_head)
@@ -840,44 +847,66 @@ def build_stage1():
         me.materials.append(mat)
         return ob
 
-    def build_open_eye(side, suf):
+    def cut_above(ob, cx, z_cut, side, slope):
+        """Delete the part of a (world-space) eye mesh above the eyelid line z = z_cut + slope*side*(x-cx)."""
+        ebm = bmesh.new()
+        ebm.from_mesh(ob.data)
+        bmesh.ops.bisect_plane(
+            ebm, geom=ebm.verts[:] + ebm.edges[:] + ebm.faces[:], dist=1e-6,
+            plane_co=Vector((cx, 0.0, z_cut)), plane_no=Vector((-slope * side, 0.0, 1.0)).normalized(),
+            clear_outer=True,
+        )
+        ebm.to_mesh(ob.data)
+        ebm.free()
+
+    def build_open_eye(side, suf, tag="EyeOpen", sx=1.0, sz=1.0, pupil=1.0, lash_lift=0.0,
+                       lid_cut=None, lid_slope=0.0, catch_dz=0.0):
+        """
+        Normal open eye. Variants: sx/sz scale the eye, `pupil` scales the pupil (surprised = small),
+        `lid_cut` lowers a flat upper eyelid to that height above the eye centre (pout = half-lidded).
+        """
         cx = side * 0.116
         cz = 1.866
         parts = []
         # Main dark-brown oval iris (fills the eye — chibi style)
-        parts.append(face_ellipsoid(f"EyeOpenIris_{suf}", cx, cz, 0.037, 0.045, 0.0085, 0.0010, mat_iris, 24, 16))
+        parts.append(face_ellipsoid(f"{tag}Iris_{suf}", cx, cz, 0.037 * sx, 0.045 * sz, 0.0085, 0.0010, mat_iris, 24, 16))
         # Warm lighter-brown lower gradient
-        parts.append(face_ellipsoid(f"EyeOpenHoney_{suf}", cx, cz - 0.017, 0.026, 0.019, 0.0040, 0.0062, mat_iris_glow, 18, 12))
+        parts.append(face_ellipsoid(f"{tag}Honey_{suf}", cx, cz - 0.017 * sz, 0.026 * sx, 0.019 * sz, 0.0040, 0.0062, mat_iris_glow, 18, 12))
         # Deep pupil
-        parts.append(face_ellipsoid(f"EyeOpenPupil_{suf}", cx, cz + 0.004, 0.019, 0.024, 0.0040, 0.0070, mat_pupil, 18, 12))
+        parts.append(face_ellipsoid(f"{tag}Pupil_{suf}", cx, cz + 0.004 * sz, 0.019 * sx * pupil, 0.024 * sz * pupil, 0.0040, 0.0070, mat_pupil, 18, 12))
         # Big upper-left catchlight + small lower-right sparkle
-        parts.append(face_ellipsoid(f"EyeOpenCatchBig_{suf}", cx - 0.012, cz + 0.016, 0.0115, 0.0130, 0.0025, 0.0098, mat_catch, 14, 10))
-        parts.append(face_ellipsoid(f"EyeOpenCatchSmall_{suf}", cx + 0.014, cz - 0.018, 0.0050, 0.0050, 0.0018, 0.0094, mat_catch, 10, 8))
-        # Soft dark upper lash line hugging the top of the oval + tiny outer flick
+        parts.append(face_ellipsoid(f"{tag}CatchBig_{suf}", cx - 0.012 * sx, cz + 0.016 * sz + catch_dz, 0.0115 * sx, 0.0130 * sz, 0.0025, 0.0098, mat_catch, 14, 10))
+        parts.append(face_ellipsoid(f"{tag}CatchSmall_{suf}", cx + 0.014 * sx, cz - 0.018 * sz, 0.0050, 0.0050, 0.0018, 0.0094, mat_catch, 10, 8))
+        lash_r = [0.0036, 0.0050, 0.0060, 0.0065, 0.0068, 0.0070, 0.0072, 0.0072, 0.0068, 0.0058, 0.0044, 0.0026]
         lash_pts = []
-        n_l = 11
-        for k in range(n_l):
-            t = k / (n_l - 1)                      # 0 inner -> 1 outer
-            ang = math.pi * (0.92 - 0.80 * t)      # inner-top -> outer-top arc
-            lx = math.cos(ang) * 0.0385
-            lz = math.sin(ang) * 0.0455
-            ex = cx + side * (-lx)
-            ez = cz + lz - 0.001
-            P, right, up, n = face_frame(ex, ez)
-            lash_pts.append(tuple(P + n * 0.0075))
-        P, right, up, n = face_frame(cx + side * 0.047, cz + 0.013)
-        lash_pts.append(tuple(P + n * 0.0068))
-        parts.append(
-            sweep_tube(
-                f"EyeOpenLash_{suf}",
-                lash_pts,
-                [0.0036, 0.0050, 0.0060, 0.0065, 0.0068, 0.0070, 0.0072, 0.0072, 0.0068, 0.0058, 0.0044, 0.0026],
-                mat_lash,
-                col_head,
-                segs=8,
-                n_samples=20,
-            )
-        )
+        if lid_cut is None:
+            # Soft dark upper lash line hugging the top of the oval + tiny outer flick
+            n_l = 11
+            for k in range(n_l):
+                t = k / (n_l - 1)                      # 0 inner -> 1 outer
+                ang = math.pi * (0.92 - 0.80 * t)      # inner-top -> outer-top arc
+                ex = cx + side * (-math.cos(ang) * 0.0385 * sx)
+                ez = cz + math.sin(ang) * 0.0455 * sz - 0.001 + lash_lift
+                P, right, up, n = face_frame(ex, ez)
+                lash_pts.append(tuple(P + n * 0.0075))
+            P, right, up, n = face_frame(cx + side * 0.047 * sx, cz + 0.013 * sz + lash_lift)
+            lash_pts.append(tuple(P + n * 0.0068))
+        else:
+            # Half-lidded: cut everything above a nearly flat eyelid, then lay the lash on the cut
+            z_cut = cz + lid_cut
+            for ob in parts:
+                cut_above(ob, cx, z_cut, side, lid_slope)
+            n_l = 11
+            for k in range(n_l):
+                t = k / (n_l - 1)
+                ex = cx + side * (-0.041 + 0.083 * t) * sx
+                ez = z_cut + lid_slope * side * (ex - cx) + 0.0015 - 0.0025 * math.sin(t * math.pi)
+                P, right, up, n = face_frame(ex, ez)
+                lash_pts.append(tuple(P + n * 0.0078))
+            P, right, up, n = face_frame(cx + side * 0.052 * sx, z_cut + lid_slope * 0.052 + 0.006)
+            lash_pts.append(tuple(P + n * 0.0070))
+            lash_r = [0.0042, 0.0056, 0.0064, 0.0068, 0.0070, 0.0070, 0.0070, 0.0070, 0.0068, 0.0060, 0.0046, 0.0026]
+        parts.append(sweep_tube(f"{tag}Lash_{suf}", lash_pts, lash_r, mat_lash, col_head, segs=8, n_samples=20))
         return parts
 
     open_eye_parts = []
@@ -885,11 +914,69 @@ def build_stage1():
         open_eye_parts += build_open_eye(side, suf)
     eyes_open_3d = join_objs(open_eye_parts, "SM_Revva_EyesOpen3D", col_head)
 
-    # V8: "Normal" (open eyes) is the DEFAULT expression; closed happy eyes are the toggle.
+    # 2E. V8 EXTRA EXPRESSIONS (toggled by the game, all hidden by default)
+    mat_mouth_in = make_mat("Revva_MouthInner", "#6e2a2f", roughness=0.55, specular=0.20)
+    mat_tongue = make_mat("Revva_Tongue", "#ec8f93", roughness=0.45, specular=0.25)
+
+    # WINK: her right eye open, her left eye closed in a happy ^ arch
+    wink_parts = build_open_eye(-1, "R", tag="WinkOpen") + build_closed_eye(1, "L", tag="WinkClosed")
+    eyes_wink_3d = join_objs(wink_parts, "SM_Revva_EyesWink3D", col_head)
+
+    # SURPRISED: bigger, rounder eyes with small pupils, lashes lifted
+    surprised_parts = []
+    for side, suf in [(-1, "R"), (1, "L")]:
+        surprised_parts += build_open_eye(side, suf, tag="SurpEye", sx=1.10, sz=1.12, pupil=0.70, lash_lift=0.004)
+    eyes_surprised_3d = join_objs(surprised_parts, "SM_Revva_EyesSurprised3D", col_head)
+
+    # POUT: half-lidded "hmph" eyes (flat upper lid over the iris)
+    pout_parts = []
+    for side, suf in [(-1, "R"), (1, "L")]:
+        pout_parts += build_open_eye(side, suf, tag="PoutEye", lid_cut=0.010, lid_slope=0.05, catch_dz=-0.020)
+    eyes_pout_3d = join_objs(pout_parts, "SM_Revva_EyesPout3D", col_head)
+
+    # Brows: raised & arched (surprised) / slightly frowning, flatter (pout)
+    brows_surprised_3d = join_objs(
+        [build_brow(side, suf, tag="BrowSurp", dz=0.014, arch=0.018) for side, suf in [(-1, "R"), (1, "L")]],
+        "SM_Revva_BrowsSurprised3D", col_head)
+    brows_pout_3d = join_objs(
+        [build_brow(side, suf, tag="BrowPout", dz=0.002, arch=0.006, inner_dz=-0.007, outer_dz=-0.002) for side, suf in [(-1, "R"), (1, "L")]],
+        "SM_Revva_BrowsPout3D", col_head)
+
+    # SURPRISED MOUTH: small open "o" — dark inside, pink tongue, soft rose lip ring
+    mo_cz = 1.789
+    mo_rx, mo_rz = 0.0170, 0.0215
+    mouth_o_parts = [
+        face_ellipsoid("MouthOInner", 0.0, mo_cz, mo_rx, mo_rz, 0.0026, 0.0006, mat_mouth_in, 22, 12, full=True),
+        face_ellipsoid("MouthOTongue", 0.0, mo_cz - 0.0115, 0.0115, 0.0072, 0.0020, 0.0022, mat_tongue, 16, 10, full=True),
+    ]
+    ring_pts = []
+    for k in range(25):
+        a = (k / 24) * math.tau
+        P, right, up, n = face_frame(math.cos(a) * mo_rx, mo_cz + math.sin(a) * mo_rz, full=True)
+        ring_pts.append(tuple(P + n * 0.0012))
+    mouth_o_parts.append(sweep_tube("MouthOLip", ring_pts, [0.0030] * 25, mat_mouth, col_head, segs=8, n_samples=48))
+    mouth_o_3d = join_objs(mouth_o_parts, "SM_Revva_MouthO3D", col_head)
+
+    # POUT MOUTH: tiny wavy "~" (two soft humps, like the reference "hmph")
+    pout_pts = []
+    for k in range(13):
+        t = k / 12.0
+        mx = -0.024 + 0.048 * t
+        mz = 1.793 + 0.0070 * abs(math.sin(t * math.tau)) - 0.0038 * (2.0 * t - 1.0) ** 2
+        my = face_y_full(mx, mz) - 0.0018
+        pout_pts.append((mx, my, mz))
+    mouth_pout_3d = sweep_tube(
+        "SM_Revva_MouthPout3D", pout_pts,
+        [0.0022, 0.0034, 0.0040, 0.0042, 0.0040, 0.0036, 0.0034, 0.0036, 0.0040, 0.0042, 0.0040, 0.0034, 0.0022],
+        mat_mouth, col_head, segs=8, n_samples=26)
+
+    # V8: "Normal" (open eyes) is the DEFAULT expression; every other face part is a toggle.
     eyes_open_3d.hide_viewport = False
     eyes_open_3d.hide_render = False
-    eyes_closed_3d.hide_viewport = True
-    eyes_closed_3d.hide_render = True
+    for ob in (eyes_closed_3d, eyes_wink_3d, eyes_surprised_3d, eyes_pout_3d,
+               brows_surprised_3d, brows_pout_3d, mouth_o_3d, mouth_pout_3d):
+        ob.hide_viewport = True
+        ob.hide_render = True
 
     # =====================================================================
     #  3. 3D BEVELED ROUNDED-RECTANGULAR BLACK EYEGLASSES (SM_Revva_Glasses)

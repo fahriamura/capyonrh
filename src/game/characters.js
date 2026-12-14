@@ -69,8 +69,6 @@ export function createRevvaCharacter() {
   let mixer = null;
   const actions = {};
   let currentActionName = null;
-  const eyesClosed3D = [];
-  const eyesOpen3D = [];
   // Hand meshes: simple mittens by default, gesture hands only in their poses
   const hands = { mittenR: [], mittenL: [], peaceR: [], rockR: [], rockL: [] };
   let handRBone = null;
@@ -87,12 +85,21 @@ export function createRevvaCharacter() {
   let handSwapTimer = 0;
   let pendingHandPose = null;
 
+  // Face parts shown for each expression (same table as EXPRESSIONS in blender/hero_stage3_rig_anim.py)
+  const EXPRESSIONS = {
+    normal: ['EyesOpen3D', 'Brows3D', 'MouthSmile3D'],
+    happy: ['EyesClosed3D', 'Brows3D', 'MouthSmile3D'],
+    wink: ['EyesWink3D', 'Brows3D', 'MouthSmile3D'],
+    surprised: ['EyesSurprised3D', 'BrowsSurprised3D', 'MouthO3D'],
+    pout: ['EyesPout3D', 'BrowsPout3D', 'MouthPout3D'],
+  };
+  const FACE_PART_KEYS = [...new Set(Object.values(EXPRESSIONS).flat())];
+  const faceParts = Object.fromEntries(FACE_PART_KEYS.map((k) => [k, []]));
+
   const applyExpression = (exprName) => {
-    currentExpression = exprName || 'normal';
-    // Only "happy" uses the closed ^^ eyes; every other expression keeps the eyes open
-    const useOpenEyes = currentExpression !== 'happy';
-    eyesClosed3D.forEach((m) => (m.visible = !useOpenEyes));
-    eyesOpen3D.forEach((m) => (m.visible = useOpenEyes));
+    currentExpression = EXPRESSIONS[exprName] ? exprName : 'normal';
+    const show = new Set(EXPRESSIONS[currentExpression]);
+    FACE_PART_KEYS.forEach((k) => faceParts[k].forEach((m) => (m.visible = show.has(k))));
   };
 
   // Which gesture hand each pose shows (everything else keeps the simple mitten hands)
@@ -135,7 +142,7 @@ export function createRevvaCharacter() {
 
   // Load Revva V8 GLB (28-bone rig: simple mitten hands + peace/rock gesture hand meshes, 3D face)
   gltfLoader.load(
-    './assets/models/revva.glb?v=9',
+    './assets/models/revva.glb?v=10',
     (gltf) => {
       const scene = gltf.scene;
       enableShadows(scene);
@@ -143,8 +150,8 @@ export function createRevvaCharacter() {
       scene.traverse((obj) => {
         const n = obj.name || '';
         // Match both single-primitive meshes AND multi-primitive glTF Groups!
-        if (n.includes('EyesClosed3D')) eyesClosed3D.push(obj);
-        else if (n.includes('EyesOpen3D')) eyesOpen3D.push(obj);
+        const faceKey = FACE_PART_KEYS.find((k) => n.includes(`SM_Revva_${k}`));
+        if (faceKey) faceParts[faceKey].push(obj);
         else if (n.includes('SM_Revva_HandPeace_R')) hands.peaceR.push(obj);
         else if (n.includes('SM_Revva_HandRock_R')) hands.rockR.push(obj);
         else if (n.includes('SM_Revva_HandRock_L')) hands.rockL.push(obj);

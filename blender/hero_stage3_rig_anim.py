@@ -26,12 +26,29 @@ EXPORT_GLB_PATH = r"I:\for_revva\public\assets\models\revva.glb"
 SAVE_BLEND_PATH = r"I:\for_revva\blender\revva_hero_v8.blend"
 
 # Meshes the game toggles (hidden by default except the default ones)
-TOGGLE_MESHES = [
-    "SM_Revva_EyesOpen3D", "SM_Revva_EyesClosed3D",
+EXPRESSION_MESHES = [
+    "SM_Revva_EyesOpen3D", "SM_Revva_EyesClosed3D", "SM_Revva_EyesWink3D",
+    "SM_Revva_EyesSurprised3D", "SM_Revva_EyesPout3D",
+    "SM_Revva_Brows3D", "SM_Revva_BrowsSurprised3D", "SM_Revva_BrowsPout3D",
+    "SM_Revva_MouthSmile3D", "SM_Revva_MouthO3D", "SM_Revva_MouthPout3D",
+]
+TOGGLE_MESHES = EXPRESSION_MESHES + [
     "SM_Revva_Hand_R", "SM_Revva_Hand_L",
     "SM_Revva_HandPeace_R", "SM_Revva_HandRock_R", "SM_Revva_HandRock_L",
 ]
-DEFAULT_VISIBLE = {"SM_Revva_EyesOpen3D", "SM_Revva_Hand_R", "SM_Revva_Hand_L"}
+DEFAULT_VISIBLE = {
+    "SM_Revva_EyesOpen3D", "SM_Revva_Brows3D", "SM_Revva_MouthSmile3D",
+    "SM_Revva_Hand_R", "SM_Revva_Hand_L",
+}
+
+# Face parts shown for each expression (the game uses the same table in characters.js)
+EXPRESSIONS = {
+    "normal": ("SM_Revva_EyesOpen3D", "SM_Revva_Brows3D", "SM_Revva_MouthSmile3D"),
+    "happy": ("SM_Revva_EyesClosed3D", "SM_Revva_Brows3D", "SM_Revva_MouthSmile3D"),
+    "wink": ("SM_Revva_EyesWink3D", "SM_Revva_Brows3D", "SM_Revva_MouthSmile3D"),
+    "surprised": ("SM_Revva_EyesSurprised3D", "SM_Revva_BrowsSurprised3D", "SM_Revva_MouthO3D"),
+    "pout": ("SM_Revva_EyesPout3D", "SM_Revva_BrowsPout3D", "SM_Revva_MouthPout3D"),
+}
 
 # Which gesture hand each pose shows (side -> mesh); everything else uses the mitten
 POSE_HANDS = {
@@ -168,11 +185,7 @@ def build_rig_and_weights(arm_coords):
         return bpy.data.objects.get(name)
 
     # Head & face (rigid)
-    for n in [
-        "SM_Revva_Head", "SM_Revva_Ear_R", "SM_Revva_Ear_L",
-        "SM_Revva_EyesClosed3D", "SM_Revva_EyesOpen3D",
-        "SM_Revva_Brows3D", "SM_Revva_MouthSmile3D", "SM_Revva_Glasses",
-    ]:
+    for n in ["SM_Revva_Head", "SM_Revva_Ear_R", "SM_Revva_Ear_L", "SM_Revva_Glasses"] + EXPRESSION_MESHES:
         o = get_o(n)
         if o:
             bind_rigid(o, arm_obj, "Head")
@@ -873,6 +886,12 @@ def set_visible(name, vis):
     if o:
         o.hide_viewport = not vis
         o.hide_render = not vis
+
+
+def apply_expression(expr):
+    show = set(EXPRESSIONS.get(expr, EXPRESSIONS["normal"]))
+    for n in EXPRESSION_MESHES:
+        set_visible(n, n in show)
 
 
 def apply_default_visibility():
