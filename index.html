@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#9e8ad8" />
+    <title>Capybara Island ♡ Hadiah Spesial</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="game-root">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Forced Landscape Overlay for Mobile Portrait -->
+      <div id="landscape-guard" class="landscape-guard hidden" aria-live="polite">
+        <div class="landscape-card">
+          <div class="phone-rotate-anim">
+            <div class="phone-icon">
+              <div class="phone-screen">
+                <span>♡</span>
+              </div>
+            </div>
+          </div>
+          <h2>Putar HP-mu ke Landscape ya!</h2>
+          <p>
+            Game ini paling nyaman dan menggemaskan dimainkan dalam posisi layar mendatar
+            (landscape) ✨
+          </p>
+          <button id="btn-force-landscape" class="btn-pastel-primary">
+            🔄 Kunci Mode Landscape
+          </button>
+        </div>
+      </div>
+
+      <!-- Title / Welcome Overlay -->
+      <div id="title-screen" class="overlay-screen">
+        <div class="title-card">
+          <div class="title-left">
+            <img
+              src="./assets/portraits/revva_hero.png"
+              alt="Revva Avatar"
+              class="title-hero-img"
+            />
+          </div>
+          <div class="title-right">
+            <div class="title-pill">✨ Roblox Cozy Mini-Story ✨</div>
+            <h1 id="title-heading">Capybara Island</h1>
+            <p id="title-subtitle" class="title-sub">
+              Petualangan singkat 2–5 menit yang dibuat khusus untukmu ♡
+            </p>
+            <div class="title-features">
+              <span>🏠 Rumah Kakek</span>
+              <span>🛒 Toko Lucu</span>
+              <span>🐾 Rawat Capybara</span>
+              <span>🌅 Mode Foto & Pose</span>
+            </div>
+            <button id="btn-start-game" class="btn-start">
+              ▶ Mulai Petualangan
+            </button>
+            <p class="title-tip">
+              📱 Joystick kiri & geser layar kanan · 💻 WASD / Panah + Spasi
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- In-Game HUD -->
+      <div id="hud" class="hud hidden">
+        <!-- Top Left: Player Profile + Coins + Stars + Inventory -->
+        <div class="hud-top-left" id="hud-normal-tl">
+          <div class="player-badge">
+            <img
+              src="./assets/portraits/revva_icon.png"
+              alt="Player"
+              class="player-avatar"
+            />
+            <div class="player-meta">
+              <div class="player-name" id="hud-player-name">Revva</div>
+              <div class="hud-stats-row">
+                <span class="stat-chip coin-chip" title="Koin">
+                  🪙 <strong id="hud-coins">0</strong>
+                </span>
+                <span class="stat-chip star-chip" title="Bintang Rahasia">
+                  ⭐ <strong id="hud-stars">0/3</strong>
+                </span>
+                <span class="stat-chip food-chip" title="Makanan Capybara">
+                  🍓 <strong id="hud-food">0</strong>
+                </span>
+                <span class="stat-chip water-chip hidden" id="hud-water-chip" title="Ember Air Penuh">
+                  💧 <strong>Penuh</strong>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Capybara Status Mini Card -->
+          <div id="capybara-hud" class="capybara-hud hidden">
+            <img
+              src="./assets/portraits/capybara_icon.png"
+              alt="Capybara"
+              class="capy-hud-icon"
+            />
+            <div class="capy-hud-info">
+              <div class="capy-hud-header">
+                <span id="hud-capy-name">Bayi Capybara</span>
+                <span id="hud-capy-stage" class="stage-pill">Bayi</span>
+              </div>
+              <div class="capy-bars">
+                <div class="mini-bar" title="Makan">
+                  <span>🍽️</span>
+                  <div class="bar-track"><div id="bar-food" class="bar-fill food-fill"></div></div>
+                  <em id="txt-food">0/1</em>
+                </div>
+                <div class="mini-bar" title="Minum Air">
+                  <span>💧</span>
+                  <div class="bar-track"><div id="bar-water" class="bar-fill water-fill"></div></div>
+                  <em id="txt-water">0/1</em>
+                </div>
+                <div class="mini-bar" title="Elus / Sayang">
+                  <span>💕</span>
+                  <div class="bar-track"><div id="bar-love" class="bar-fill love-fill"></div></div>
+                  <em id="txt-love">0/1</em>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top Center: Live 24-Hour Cozy Island Clock Pill (Tap to control Sunrise/Siang/Sunset/Malam & 24h Slider!) -->
+        <div class="hud-top-center" id="hud-clock-wrap">
+          <button id="btn-clock-pill" class="clock-pill" title="Atur Waktu & Suasana Langit">
+            <span id="hud-clock-icon">🌅</span>
+            <strong id="hud-clock-time">06:40</strong>
+            <span class="clock-sep">·</span>
+            <span id="hud-clock-phase">Sunrise</span>
+            <span id="hud-clock-auto" class="clock-auto-badge">AUTO</span>
+          </button>
+
+          <!-- Compact Time Picker Popover -->
+          <div id="time-popover" class="time-popover hidden">
+            <div class="time-pop-presets">
+              <button class="sky-chip" data-time="sunrise">🌅 Sunrise</button>
+              <button class="sky-chip" data-time="day">☀️ Siang</button>
+              <button class="sky-chip" data-time="sunset">🌇 Sunset</button>
+              <button class="sky-chip" data-time="night">🌙 Malam</button>
+            </div>
+            <div class="time-pop-slider-row">
+              <span class="time-slider-label">00:00</span>
+              <input type="range" id="hud-time-slider" min="0" max="23.95" step="0.05" value="6.65" />
+              <span class="time-slider-label">24:00</span>
+              <button id="btn-auto-time" class="auto-toggle-btn active">▶ Auto</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top Right: Quest Tracker + Utility Buttons (Photo Mode, Pose, Letter, Sound, Fullscreen) -->
+        <div class="hud-top-right" id="hud-normal-tr">
+          <div class="quest-tracker" id="quest-tracker">
+            <div class="quest-label">📌 MISI SAAT INI</div>
+            <div class="quest-text" id="hud-quest-text">
+              Temui Kakek Owner di depan Rumah Owner
+            </div>
+            <div class="quest-sub" id="hud-quest-sub">
+              Ikuti panah emas menuju Rumah Owner 🏠
+            </div>
+          </div>
+
+          <div class="hud-utility-grid">
+            <button id="btn-photo-mode" class="icon-btn photo-btn" title="Mode Foto & Pose">📸</button>
+            <button id="btn-pose-drawer" class="icon-btn pose-btn" title="Pose Karakter">✌️</button>
+            <button id="btn-sound" class="icon-btn" title="Musik & Suara">🔊</button>
+            <button id="btn-fullscreen" class="icon-btn" title="Layar Penuh">⛶</button>
+            <button id="btn-read-letter-hud" class="icon-btn letter-btn hidden" title="Baca Surat Spesial">💌</button>
+          </div>
+        </div>
+
+        <!-- Quick Pose Popover Bar (Gameplay Roam Mode) -->
+        <div id="quick-pose-bar" class="quick-pose-bar hidden">
+          <button class="pose-chip active" data-pose="">Stand</button>
+          <button class="pose-chip" data-pose="Pose_Peace">✌️ Peace</button>
+          <button class="pose-chip" data-pose="Pose_Cute">🥺 Cute</button>
+          <button class="pose-chip" data-pose="Pose_Rock">🤘 Rock</button>
+          <button class="pose-chip" data-pose="Pose_Wave">👋 Wave</button>
+          <button class="pose-chip" data-pose="Pose_Sit">🪑 Sit</button>
+          <button class="pose-chip" data-pose="Pose_Yay">🙌 Yay</button>
+          <button class="pose-chip" data-pose="Pose_Think">🤔 Think</button>
+          <button class="pose-chip" data-pose="Pose_Love">💖 Love</button>
+        </div>
+
+        <!-- Center Toast / Growth Celebration Banner -->
+        <div id="toast-container" class="toast-container"></div>
+        <div id="growth-banner" class="growth-banner hidden">
+          <div class="growth-sparkle">✨🐾✨</div>
+          <h3 id="growth-title">Mochi Tumbuh Besar!</h3>
+          <p id="growth-desc">Sekarang dia sudah menjadi Remaja yang menggemaskan!</p>
+        </div>
+
+        <!-- Floating World Labels -->
+        <div id="floating-tags" class="floating-tags"></div>
+
+        <!-- Mobile Controls Layer -->
+        <div id="controls-layer" class="controls-layer">
+          <div id="joystick-zone" class="joystick-zone">
+            <div id="joystick-base" class="joystick-base">
+              <div id="joystick-knob" class="joystick-knob"></div>
+            </div>
+          </div>
+
+          <div class="action-pad">
+            <div id="context-actions" class="context-actions"></div>
+            <button id="btn-jump" class="btn-jump" aria-label="Lompat">
+              <span class="jump-arrow">▲</span>
+              <span class="jump-txt">Lompat</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- =================================================================
+           PHOTO STUDIO MODE OVERLAY (CLEAN SCENIC CAMERA + POSE + 4 SKIES!)
+           ================================================================= -->
+      <div id="photo-studio-ui" class="photo-studio-ui hidden">
+        <div class="photo-top-bar">
+          <button id="btn-exit-photo" class="studio-pill-btn">← Kembali</button>
+
+          <div class="studio-sky-group">
+            <button class="sky-chip" data-time="sunrise">🌅 Sunrise</button>
+            <button class="sky-chip" data-time="day">☀️ Siang</button>
+            <button class="sky-chip" data-time="sunset">🌇 Sunset</button>
+            <button class="sky-chip" data-time="night">🌙 Malam</button>
+            <span class="studio-clock-readout" id="studio-clock-readout">06:40</span>
+          </div>
+
+          <div class="studio-capy-group">
+            <button id="btn-summon-capy" class="studio-pill-btn">🐾 Panggil Capy</button>
+            <button id="btn-capy-sit" class="studio-pill-btn">🪑 Capy Duduk</button>
+          </div>
+        </div>
+
+        <div class="photo-hint-float">Geser layar untuk putar kamera 360°</div>
+
+        <div class="photo-bottom-dock">
+          <div class="studio-row">
+            <div class="studio-scroll-chips" id="studio-pose-list">
+              <button class="pose-chip" data-pose="">Stand</button>
+              <button class="pose-chip active" data-pose="Pose_Peace">✌️ Peace</button>
+              <button class="pose-chip" data-pose="Pose_Cute">🥺 Cute</button>
+              <button class="pose-chip" data-pose="Pose_Rock">🤘 Rock</button>
+              <button class="pose-chip" data-pose="Pose_Wave">👋 Wave</button>
+              <button class="pose-chip" data-pose="Pose_Sit">🪑 Sit</button>
+              <button class="pose-chip" data-pose="Pose_Yay">🙌 Yay</button>
+              <button class="pose-chip" data-pose="Pose_Think">🤔 Think</button>
+              <button class="pose-chip" data-pose="Pose_Love">💖 Love</button>
+            </div>
+            <div class="studio-divider"></div>
+            <div class="studio-expr-list" id="studio-expr-list">
+              <button class="expr-chip" data-expr="normal" title="Normal">😊</button>
+              <button class="expr-chip active" data-expr="happy" title="Happy">😆</button>
+              <button class="expr-chip" data-expr="wink" title="Wink">😉</button>
+              <button class="expr-chip" data-expr="surprised" title="Surprised">😮</button>
+              <button class="expr-chip" data-expr="pout" title="Cemberut Gemes">😤</button>
+            </div>
+          </div>
+
+          <div class="studio-row studio-row-capture">
+            <label class="zoom-control" title="Zoom Kamera">
+              <span>🔍</span>
+              <input type="range" id="photo-zoom-slider" min="2.6" max="11.0" step="0.2" value="4.2" />
+            </label>
+            <label class="zoom-control time-scrubber-control" title="Geser Jam 00:00–24:00">
+              <span>🕒</span>
+              <input type="range" id="studio-time-slider" min="0" max="23.95" step="0.05" value="6.65" />
+            </label>
+            <button id="btn-studio-snap" class="btn-shutter">📸 Jepret Foto</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dialogue Modal -->
+      <div id="dialogue-overlay" class="dialogue-overlay hidden">
+        <div class="dialogue-box">
+          <div class="dialogue-portrait-wrap">
+            <img id="dialogue-portrait" src="./assets/portraits/owner_happy.png" alt="Portrait" />
+          </div>
+          <div class="dialogue-content">
+            <div class="dialogue-speaker" id="dialogue-speaker">Kakek Owner</div>
+            <p class="dialogue-text" id="dialogue-text"></p>
+            <div class="dialogue-footer">
+              <span class="dialogue-hint">Ketuk untuk lanjut ▸</span>
+              <button id="btn-dialogue-next" class="btn-pastel-primary btn-sm">Lanjut</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Store Modal -->
+      <div id="store-modal" class="modal-backdrop hidden">
+        <div class="modal-card store-card">
+          <div class="modal-header">
+            <div class="modal-title-group">
+              <span class="modal-badge">🏪 STORE</span>
+              <h2>Toko Pulau Capybara</h2>
+            </div>
+            <div class="store-header-right">
+              <div class="store-coin-pill">🪙 <span id="store-coins">120</span> Koin</div>
+              <button id="btn-close-store" class="btn-close">✕</button>
+            </div>
+          </div>
+
+          <div class="store-tabs">
+            <button class="store-tab active" data-tab="food">🍓 Makanan Capybara</button>
+            <button class="store-tab" data-tab="decor">✨ Dekorasi & Aksesoris</button>
+          </div>
+
+          <div id="store-grid" class="store-grid"></div>
+
+          <div class="store-footer">
+            <span id="store-tip" class="store-tip">
+              💡 Beli makanan dulu untuk merawat capybara, lalu hias peternakan dengan dekorasi lucu!
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Capybara Naming Modal -->
+      <div id="naming-modal" class="modal-backdrop hidden">
+        <div class="modal-card naming-card">
+          <div class="naming-preview">
+            <img
+              src="./assets/portraits/capybara_baby.png"
+              alt="Bayi Capybara"
+              class="naming-capy-img"
+            />
+          </div>
+          <div class="naming-body">
+            <div class="modal-badge">🐾 TEMAN BARU</div>
+            <h2>Beri Nama Bayi Capybara-mu!</h2>
+            <p>Pilih nama menggemaskan atau ketik nama spesial pilihanmu sendiri ♡</p>
+            <div id="name-presets" class="name-presets"></div>
+            <div class="naming-input-row">
+              <input
+                type="text"
+                id="capy-name-input"
+                maxlength="14"
+                placeholder="Ketik nama capybara..."
+                autocomplete="off"
+              />
+              <button id="btn-confirm-name" class="btn-pastel-primary">Simpan Nama ♡</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- =================================================================
+           BESPOKE HANDCRAFTED STATIONERY LETTER MODAL (ZERO AI SLOP!)
+           ================================================================= -->
+      <div id="letter-modal" class="modal-backdrop stationery-backdrop hidden">
+        <!-- Stage 1: Textured Ivory Wax-Sealed Envelope -->
+        <div id="envelope-stage" class="stationery-envelope-stage">
+          <div class="linen-envelope" id="btn-open-envelope" role="button" tabindex="0">
+            <div class="env-back-shadow"></div>
+            <div class="env-flap-top"></div>
+            <div class="env-flap-left"></div>
+            <div class="env-flap-right"></div>
+            <div class="env-flap-bottom"></div>
+
+            <div class="wax-seal-disk">
+              <span id="envelope-monogram">R</span>
+            </div>
+
+            <div class="env-address-block">
+              <div class="env-to-label" id="envelope-label">Untuk Revva</div>
+              <div class="env-open-cue" id="envelope-sub">Ketuk segel lilin untuk membuka</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Stage 2: Unfolded Cotton-Linen Stationery Sheet -->
+        <div id="letter-paper-stage" class="stationery-sheet-wrap hidden">
+          <article class="stationery-paper">
+            <button id="btn-close-letter" class="stationery-close" aria-label="Tutup surat">×</button>
+
+            <!-- Subtle horizontal letter-fold crease -->
+            <div class="paper-fold-crease" aria-hidden="true"></div>
+
+            <header class="stationery-header">
+              <div class="stationery-meta">
+                <div class="stationery-dateline" id="letter-date">Pulau Capybara · 2026</div>
+                <h2 class="stationery-title" id="letter-title">Surat Kecil Untukmu</h2>
+              </div>
+
+              <!-- Perforated Postage Stamp + Inked Postmark -->
+              <div class="postage-cluster" aria-hidden="true">
+                <div class="postage-stamp">
+                  <img src="./assets/portraits/capybara_icon.png" alt="" />
+                </div>
+                <div class="postmark-ring">
+                  <span>PULAU</span>
+                  <strong>CAPY</strong>
+                  <span>2026</span>
+                </div>
+              </div>
+            </header>
+
+            <div class="stationery-body">
+              <p class="stationery-salutation" id="letter-greeting"></p>
+              <div class="stationery-prose" id="letter-paragraphs"></div>
+
+              <div class="stationery-signature">
+                <span class="sig-closing" id="letter-closing"></span>
+                <span class="sig-name" id="letter-sender"></span>
+              </div>
+
+              <!-- Tucked-in Washi-Taped Memo Slip (Unlocked on 3/3 Stars) -->
+              <aside id="letter-secret-ps" class="washi-note-slip hidden">
+                <span class="washi-tape" aria-hidden="true"></span>
+                <p id="letter-secret-ps-text"></p>
+              </aside>
+
+              <p id="letter-star-hint" class="stationery-footnote hidden">
+                Catatan kecil: masih ada bintang tersembunyi di pulau ini. Temukan ketiganya untuk membuka slip rahasia di surat ini.
+              </p>
+            </div>
+          </article>
+
+          <!-- Minimalist external action links cleanly below the paper -->
+          <div class="stationery-actions">
+            <button id="btn-take-photo" class="stationery-btn stationery-btn-accent">
+              Buka Mode Foto Kenangan
+            </button>
+            <button id="btn-keep-playing" class="stationery-btn">
+              Kembali ke Pulau
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Polaroid Souvenir Preview Modal -->
+      <div id="photo-modal" class="modal-backdrop hidden">
+        <div class="polaroid-card">
+          <button id="btn-close-photo" class="btn-close">✕</button>
+          <div class="polaroid-frame">
+            <img id="polaroid-img" alt="Foto Kenangan Pulau Capybara" />
+            <div class="polaroid-caption" id="polaroid-caption">Revva & Mochi ♡ Capybara Island</div>
+          </div>
+          <div class="polaroid-actions">
+            <a id="btn-download-photo" class="btn-pastel-primary" download="capybara-island-kenangan.png">
+              ⬇️ Simpan ke Galeri
+            </a>
+            <button id="btn-close-photo-2" class="btn-pastel-soft">Tutup</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
