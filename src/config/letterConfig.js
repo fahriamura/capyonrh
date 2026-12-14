@@ -14,12 +14,12 @@ export const GAME_CONFIG = {
   // Ini hanya cadangan kalau namanya entah kenapa kosong.
   defaultPlayerName: 'Teman',
   playerNameMaxLength: 14,
-  defaultCapybaraName: 'Mochi',
+  defaultCapybaraName: 'M',
   startingCoinsFromOwner: 120,
   starBonusCoins: 30,
   petBonusCoins: 5,
   // Preset nama lucu yang bisa dipilih 1-klik (atau ketik nama sendiri)
-  capybaraNamePresets: ['Mochi', 'Boba', 'Pudding', 'Yuzu', 'Capy', 'Choco'],
+  capybaraNamePresets: ['Zeco', 'Adek', 'Oreyy', 'Comeng', 'Coco', 'Miu','Titut'],
 };
 
 /**
@@ -32,18 +32,21 @@ export const GAME_CONFIG = {
  */
 export const SPECIAL_LETTER = {
   envelopeMonogram: '',
-  envelopeLabel: 'Untuk {playerName}',
+  envelopeLabel: 'Dear Princess Rere,',
   envelopeSub: 'Ketuk segel lilin untuk membuka',
   title: 'Surat Kecil Untukmu',
   dateLabel: 'Pulau Capybara · 2026',
   greeting: 'Hai {playerName} sayang,',
   paragraphs: [
-    'Terima kasih ya sudah mau merawat {capybaraName} dari kecil sampai tumbuh dewasa dan bahagia hari ini. Sama seperti cara kamu merawat {capybaraName} dengan sabar, kehadiranmu selalu bikin hari-hariku terasa jauh lebih hangat, tenang, dan berarti.',
-    'Aku sengaja buatkan pulau kecil ini supaya kamu punya tempat sederhana untuk jalan-jalan sebentar, lihat gunung saat matahari terbenam, dan tersenyum sedikit hari ini.',
-    'Jaga kesehatan terus ya, jangan terlalu capek, dan tetap jadi kamu yang manis, lembut, dan selalu bikin aku bersyukur bisa mengenalmu.',
+    'Hai Revva Emilia/Rere/Chala/Kesayanganku!! Happy birthday 🎉 Semoga di umur kamu yang sekarang ini kamu semakin bahagia, makin disayangi dan hal baik akan terus kamu dapati. Perlahan semua keinginan kamu akan terkabul, aku kan doakan selalu.',
+    'Memang mungkin berat menerimanya, di usia sekarang bukan lagi tentang bermain & hal senang-senang. Tapi aku mau kamu lebih mencintai diri kamu sendiri, jangan merasa insecure & merasa rendah, lebih berjuang lagi. Kehadiran mu adalah sukacita bagiku, bagi semua orang yang menyayangi mu.',
+    'Jangan pernah merasa sendiri, jangan pernah merasa kesepian, maaf kalau aku memang kurang handal dalam menangani badmood kamu. Tapi aku selalu berusaha berfikir gimana cara kamu bahagia. Aku siap kok untuk direpotin. Malah aku lebih senang kamu ngerepotin aku karena aku merasa berguna buat kamu.',    
+    'Jaga kesehatan terus ya, makan yang banyak & teratur, makan-makanan sehat, jangan terlalu capek dan memaksakan diri kamu, dan tetap jadi kamu yang manis, lembut, dan selalu bikin aku bersyukur bisa mengenalmu.',
+    'Terimakasih karena kamu selalu membuatku bahagia, meskipun kamu mungkin merasa sifatmu bikin aku jengkel atau apalah. Tapi jujur sama sekali nggak. Malah dengan sifatmu seperti itu bikin aku semakin ingin untuk menyayangi mu lebih.',
+    'Kamu pantas mendapati hal yang baik, kamu pantas dicintai, semoga tahun ini akan jadi tahun milik kamu, tahun ini kamu jauh jauh lebih bahagia dari sebelumnya, i wish you found your sparks for now. Love u so much ❤️❤️❤️'
   ],
   closing: 'Dengan penuh sayang,',
-  sender: 'Seseorang yang selalu memikirkanmu',
+  sender: '-A',
   // Catatan rahasia yang muncul seperti slip memo ber-washi-tape kalau 3/3 Bintang ditemukan!
   secretStarPS:
     'P.S. — Kamu berhasil menemukan ketiga bintang di pulau ini! Karena kamu rajin dan teliti banget, slip kecil ini bisa kamu tukar dengan satu permintaan bebas atau traktiran spesial dariku kapan pun kamu mau. Simpan fotonya buat klaim ya.',
