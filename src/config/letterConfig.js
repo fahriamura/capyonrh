@@ -9,7 +9,7 @@
 
 export const GAME_CONFIG = {
   gameTitle: 'Capybara Island',
-  subtitle: 'Petualangan singkat yang dibuat khusus untukmu ♡',
+  subtitle: 'Capybara on RH, finish task for GTD',
   // Nama pemain diketik sendiri di layar awal (disimpan di perangkat).
   // Ini hanya cadangan kalau namanya entah kenapa kosong.
   defaultPlayerName: 'Teman',
