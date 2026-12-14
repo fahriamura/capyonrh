@@ -48,7 +48,7 @@
           <div class="title-left">
             <img
               src="./assets/portraits/revva_hero.png"
-              alt="Revva Avatar"
+              alt="Avatar"
               class="title-hero-img"
             />
           </div>
@@ -64,11 +64,27 @@
               <span>🐾 Rawat Capybara</span>
               <span>🌅 Mode Foto & Pose</span>
             </div>
-            <button id="btn-start-game" class="btn-start">
-              ▶ Mulai Petualangan
-            </button>
+            <form id="title-name-form" class="title-name-form" autocomplete="off" novalidate>
+              <label for="player-name-input" class="title-name-label">✏️ Siapa namamu?</label>
+              <input
+                type="text"
+                id="player-name-input"
+                class="title-name-input"
+                maxlength="14"
+                placeholder="Tulis namamu di sini..."
+                autocomplete="off"
+                autocapitalize="words"
+                spellcheck="false"
+                enterkeyhint="go"
+              />
+              <p id="title-name-hint" class="title-name-hint hidden">Tulis namamu dulu ya ♡</p>
+              <button id="btn-start-game" type="submit" class="btn-start">
+                ▶ Mulai Petualangan
+              </button>
+            </form>
             <p class="title-tip">
-              📱 Joystick kiri & geser layar kanan · 💻 WASD / Panah + Spasi
+              📱 Sentuh layar kiri untuk jalan · geser layar kanan untuk kamera · cubit / ＋－ untuk zoom
+              · 💻 WASD + Spasi · scroll untuk zoom
             </p>
           </div>
         </div>
@@ -85,7 +101,7 @@
               class="player-avatar"
             />
             <div class="player-meta">
-              <div class="player-name" id="hud-player-name">Revva</div>
+              <div class="player-name" id="hud-player-name"></div>
               <div class="hud-stats-row">
                 <span class="stat-chip coin-chip" title="Koin">
                   🪙 <strong id="hud-coins">0</strong>
@@ -214,6 +230,11 @@
             <div id="joystick-base" class="joystick-base">
               <div id="joystick-knob" class="joystick-knob"></div>
             </div>
+          </div>
+
+          <div class="zoom-pad" id="zoom-pad">
+            <button id="btn-zoom-in" class="zoom-btn" aria-label="Zoom in" title="Zoom in">＋</button>
+            <button id="btn-zoom-out" class="zoom-btn" aria-label="Zoom out" title="Zoom out">－</button>
           </div>
 
           <div class="action-pad">
@@ -379,7 +400,7 @@
             </div>
 
             <div class="env-address-block">
-              <div class="env-to-label" id="envelope-label">Untuk Revva</div>
+              <div class="env-to-label" id="envelope-label"></div>
               <div class="env-open-cue" id="envelope-sub">Ketuk segel lilin untuk membuka</div>
             </div>
           </div>
@@ -451,7 +472,7 @@
           <button id="btn-close-photo" class="btn-close">✕</button>
           <div class="polaroid-frame">
             <img id="polaroid-img" alt="Foto Kenangan Pulau Capybara" />
-            <div class="polaroid-caption" id="polaroid-caption">Revva & Mochi ♡ Capybara Island</div>
+            <div class="polaroid-caption" id="polaroid-caption">Capybara Island ♡</div>
           </div>
           <div class="polaroid-actions">
             <a id="btn-download-photo" class="btn-pastel-primary" download="capybara-island-kenangan.png">

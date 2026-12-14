@@ -286,6 +286,69 @@ button:active {
   color: #9382aa;
 }
 
+/* Player name (typed by the player before starting) */
+.title-name-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.title-name-label {
+  flex: 0 0 100%;
+  font-family: 'Fredoka', sans-serif;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--purple-deep);
+}
+
+.title-name-input {
+  flex: 1 1 170px;
+  min-width: 0;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 2px solid #d9c8f5;
+  background: #fff;
+  font-family: 'Nunito', sans-serif;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--purple-deep);
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.title-name-input:focus {
+  border-color: #b394e6;
+  box-shadow: 0 0 0 3px rgba(179, 148, 230, 0.22);
+}
+
+.title-name-input.shake {
+  border-color: #ea7da0;
+  animation: nameShake 0.4s ease;
+}
+
+.title-name-hint {
+  flex: 0 0 100%;
+  order: 3;
+  margin: -2px 0 0 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #d0577f;
+}
+
+.title-name-form .btn-start {
+  flex: 0 0 auto;
+}
+
+@keyframes nameShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+
 /* =========================================================================
    IN-GAME HUD
    ========================================================================= */
@@ -947,6 +1010,50 @@ button:active {
   align-items: center;
   justify-content: center;
   pointer-events: auto;
+  /* Idle: faded hint at its home spot. Touching anywhere on the left half moves it under the thumb. */
+  opacity: 0.55;
+  transition: opacity 0.18s ease;
+}
+
+.joystick-zone.active {
+  opacity: 1;
+}
+
+/* Zoom ＋ / － (right edge, vertically centred, clear of the jump & action buttons) */
+.zoom-pad {
+  position: absolute;
+  top: 50%;
+  right: max(14px, env(safe-area-inset-right));
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.zoom-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(255, 250, 246, 0.82);
+  border: 2.5px solid #cbb6ef;
+  box-shadow: 0 3px 0 rgba(134, 107, 181, 0.36), 0 6px 12px rgba(70, 52, 105, 0.16);
+  color: var(--purple-deep);
+  font-size: 1.3rem;
+  font-weight: 800;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.zoom-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 rgba(134, 107, 181, 0.36), 0 3px 8px rgba(70, 52, 105, 0.16);
 }
 
 .joystick-base {
@@ -1649,6 +1756,10 @@ button:active {
   .joystick-zone { width: 104px; height: 104px; }
   .joystick-base { width: 92px; height: 92px; }
   .joystick-knob { width: 40px; height: 40px; }
+  .zoom-btn { width: 38px; height: 38px; font-size: 1.1rem; }
+  .zoom-pad { gap: 6px; }
+  .title-name-label { font-size: 0.78rem; }
+  .title-name-input { padding: 7px 14px; font-size: 0.88rem; }
   .btn-jump { width: 58px; height: 58px; }
   .ctx-btn { padding: 8px 13px; font-size: 0.82rem; }
   .quest-tracker { max-width: 195px; padding: 5px 9px; }

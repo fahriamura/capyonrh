@@ -1,5 +1,7 @@
 import { GAME_CONFIG, SPECIAL_LETTER, STORE_ITEMS } from '../config/letterConfig.js';
 
+const PLAYER_NAME_KEY = 'capybaraIsland.playerName';
+
 export class UIManager {
   constructor(sound) {
     this.sound = sound;
@@ -13,6 +15,9 @@ export class UIManager {
       titleHeading: document.getElementById('title-heading'),
       titleSubtitle: document.getElementById('title-subtitle'),
       btnStartGame: document.getElementById('btn-start-game'),
+      titleNameForm: document.getElementById('title-name-form'),
+      playerNameInput: document.getElementById('player-name-input'),
+      titleNameHint: document.getElementById('title-name-hint'),
 
       hud: document.getElementById('hud'),
       hudNormalTL: document.getElementById('hud-normal-tl'),
@@ -136,10 +141,26 @@ export class UIManager {
   _initStaticText() {
     this.el.titleHeading.textContent = GAME_CONFIG.gameTitle;
     this.el.titleSubtitle.textContent = GAME_CONFIG.subtitle;
-    this.el.hudPlayerName.textContent = GAME_CONFIG.playerName;
-    this.el.envelopeMonogram.textContent = SPECIAL_LETTER.envelopeMonogram || 'R';
-    this.el.envelopeLabel.textContent = SPECIAL_LETTER.envelopeLabel;
     this.el.envelopeSub.textContent = SPECIAL_LETTER.envelopeSub || 'Ketuk segel lilin untuk membuka';
+    // Pre-fill the name typed last time on this device (still editable)
+    try {
+      const saved = window.localStorage.getItem(PLAYER_NAME_KEY);
+      if (saved) this.el.playerNameInput.value = saved;
+    } catch {
+      // storage unavailable (private mode) -> just start empty
+    }
+  }
+
+  /** Player name typed on the title screen (falls back to the config default). */
+  getPlayerName() {
+    return this.engine?.playerName || GAME_CONFIG.defaultPlayerName;
+  }
+
+  /** Replace {playerName} / {capybaraName} placeholders in configurable texts. */
+  _fillNames(str, capybaraName) {
+    return String(str || '')
+      .replace(/\{playerName\}/g, this.getPlayerName())
+      .replace(/\{capybaraName\}/g, capybaraName || GAME_CONFIG.defaultCapybaraName);
   }
 
   // =========================================================================
@@ -186,10 +207,36 @@ export class UIManager {
   }
 
   _bindEvents() {
-    // Start Game
-    this.el.btnStartGame.addEventListener('click', () => {
+    // Start Game (the player must write their own name first)
+    const nameMax = GAME_CONFIG.playerNameMaxLength || 14;
+    this.el.playerNameInput.addEventListener('input', () => {
+      this.el.titleNameHint.classList.add('hidden');
+      this.el.playerNameInput.classList.remove('shake');
+    });
+    this.el.titleNameForm.addEventListener('submit', (e) => {
+      e.preventDefault();
       this.sound.unlock();
+      const name = Array.from(this.el.playerNameInput.value.replace(/\s+/g, ' ').trim())
+        .slice(0, nameMax)
+        .join('')
+        .trim();
+      if (!name) {
+        this.el.titleNameHint.classList.remove('hidden');
+        this.el.playerNameInput.classList.remove('shake');
+        void this.el.playerNameInput.offsetWidth; // restart the shake animation
+        this.el.playerNameInput.classList.add('shake');
+        this.el.playerNameInput.focus();
+        return;
+      }
       this.sound.playClick();
+      this.el.playerNameInput.blur();
+      try {
+        window.localStorage.setItem(PLAYER_NAME_KEY, name);
+      } catch {
+        // ignore storage errors
+      }
+      this.engine?.setPlayerName(name);
+      this.el.hudPlayerName.textContent = name;
       this.requestLandscapeAndFullscreen();
       this.el.titleScreen.classList.add('hidden');
       this.el.hud.classList.remove('hidden');
@@ -414,6 +461,10 @@ export class UIManager {
       this.el.btnCapySit.classList.remove('active');
       this.el.btnCapySit.textContent = '🪑 Capy Duduk';
     }
+  }
+
+  syncPhotoZoom(dist) {
+    this.el.photoZoomSlider.value = String(dist);
   }
 
   updateClockUI({ hour, clockText, phase, autoCycle }) {
@@ -672,7 +723,11 @@ export class UIManager {
   // BESPOKE HANDCRAFTED STATIONERY LETTER MODAL
   // =========================================================================
   openLetterModal(capybaraName, allStarsFound) {
-    const sub = (str) => str.replace(/\{capybaraName\}/g, capybaraName);
+    const sub = (str) => this._fillNames(str, capybaraName);
+    const pName = this.getPlayerName();
+    this.el.envelopeMonogram.textContent =
+      SPECIAL_LETTER.envelopeMonogram || Array.from(pName)[0]?.toUpperCase() || '♡';
+    this.el.envelopeLabel.textContent = sub(SPECIAL_LETTER.envelopeLabel);
 
     this.el.letterDate.textContent = SPECIAL_LETTER.dateLabel;
     this.el.letterTitle.textContent = sub(SPECIAL_LETTER.title);
@@ -711,7 +766,7 @@ export class UIManager {
     const timeLabels = { day: 'Siang', sunrise: 'Sunrise', sunset: 'Sunset', night: 'Malam' };
     const tLabel = timeLabels[this.engine.getTimeOfDay()] || 'Siang';
     const cname = this.engine.capybaraNamed ? this.engine.capybaraName : 'Capybara';
-    const caption = `${GAME_CONFIG.playerName} & ${cname} · Pulau Capybara (${tLabel})`;
+    const caption = `${this.getPlayerName()} & ${cname} · Pulau Capybara (${tLabel})`;
     this.el.polaroidCaption.textContent = caption;
 
     const img = new Image();

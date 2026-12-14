@@ -36,10 +36,15 @@ export class GameEngine {
     this.pausedForModal = false;
     this.photoMode = false;
     this.photoCamDist = 5.4;
+    // Gameplay camera distance (pinch / wheel / ＋－ zoom)
+    this.camDist = 9.0;
+    this.camDistMin = 3.6;
+    this.camDistMax = 16.0;
     this.questStage = 'INTRO_OWNER';
 
     this.coins = 0;
     this.starsCollected = 0;
+    this.playerName = GAME_CONFIG.defaultPlayerName; // replaced by the name typed on the title screen
     this.capybaraName = GAME_CONFIG.defaultCapybaraName;
     this.capybaraNamed = false;
     this.capybaraStage = 0; // 0: Bayi, 1: Remaja, 2: Dewasa
@@ -214,8 +219,23 @@ export class GameEngine {
             this.activeContextActions[0].onClick();
           }
         },
+        onZoom: (factor) => this.zoomCamera(factor),
+      },
+      {
+        zoomIn: document.getElementById('btn-zoom-in'),
+        zoomOut: document.getElementById('btn-zoom-out'),
       }
     );
+  }
+
+  /** factor < 1 = closer (zoom in), > 1 = farther (zoom out). Works in gameplay and Photo Mode. */
+  zoomCamera(factor) {
+    if (this.photoMode) {
+      this.setPhotoZoom(this.photoCamDist * factor);
+      this.ui.syncPhotoZoom(this.photoCamDist);
+    } else {
+      this.camDist = Math.max(this.camDistMin, Math.min(this.camDistMax, this.camDist * factor));
+    }
   }
 
   _initResize() {
@@ -228,6 +248,11 @@ export class GameEngine {
     };
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', () => setTimeout(onResize, 120));
+  }
+
+  setPlayerName(name) {
+    const clean = String(name || '').trim();
+    this.playerName = clean || GAME_CONFIG.defaultPlayerName;
   }
 
   startGame() {
@@ -368,6 +393,7 @@ export class GameEngine {
     this.controls.yaw = this.playerFacing;
     this.controls.pitch = 0.12;
     this.controls.setEnabled(true);
+    this.controls.setJoystickActive(false); // whole screen = camera orbit / pinch zoom in Photo Mode
     // Default into her iconic ✌️ Peace Sign pose if currently idle!
     if (!this.player.getPose()) {
       this.player.setPose('Pose_Peace');
@@ -385,6 +411,7 @@ export class GameEngine {
       this.controls.yaw = this._savedPrePhotoYaw;
     }
     this.controls.pitch = 0.42;
+    this.controls.setJoystickActive(true);
     this.ui.setPhotoModeUI(false);
   }
 
@@ -441,7 +468,7 @@ export class GameEngine {
             speaker: 'Kakek Owner',
             portrait: './assets/portraits/owner_happy.png',
             isOwner: true,
-            text: `Halo ${GAME_CONFIG.playerName} yang manis! Senang sekali kamu mampir ke Pulau Capybara hari ini.`,
+            text: `Halo ${this.playerName} yang manis! Senang sekali kamu mampir ke Pulau Capybara hari ini.`,
           },
           {
             speaker: 'Kakek Owner',
@@ -450,7 +477,7 @@ export class GameEngine {
             text: 'Kakek baru saja kedatangan bayi Capybara mungil di Peternakan, tapi punggung Kakek lagi pegal nih. Mau bantu Kakek merawatnya sampai tumbuh dewasa?',
           },
           {
-            speaker: GAME_CONFIG.playerName,
+            speaker: this.playerName,
             portrait: './assets/portraits/revva_happy.png',
             isOwner: false,
             text: 'Wah, bayi Capybara?! Mau banget dong Kek! Pasti gemes banget!',
@@ -487,7 +514,7 @@ export class GameEngine {
             text: `Waaah!! Lihat ${this.capybaraName}, sekarang sudah tumbuh besar, sehat, dan bahagia banget mengikuti kamu!`,
           },
           {
-            speaker: GAME_CONFIG.playerName,
+            speaker: this.playerName,
             portrait: './assets/portraits/revva_happy.png',
             isOwner: false,
             text: `Hehe iya Kek, ${this.capybaraName} lucu banget pas dikasih makan, minum, dan dielus!`,
@@ -521,7 +548,7 @@ export class GameEngine {
             isOwner: true,
             text:
               this.starsCollected >= 3
-                ? `Hebat banget ${GAME_CONFIG.playerName}! Semua 3 Bintang sudah ketemu dan ${this.capybaraName} super bahagia! Kamu juga bisa coba Mode Foto 📸 dengan latar gunung sunset atau malam ya.`
+                ? `Hebat banget ${this.playerName}! Semua 3 Bintang sudah ketemu dan ${this.capybaraName} super bahagia! Kamu juga bisa coba Mode Foto 📸 dengan latar gunung sunset atau malam ya.`
                 : `Senang lihat kamu & ${this.capybaraName} jalan-jalan bareng! Psst... coba cari semua 3 Bintang emas di pulau ini ya (${this.starsCollected}/3), ada catatan rahasia di suratmu!`,
           },
         ],
@@ -1238,7 +1265,8 @@ export class GameEngine {
       );
       this.portraitFillLight.intensity = 5.2;
     } else {
-      const camDist = 9.0;
+      this.controls.tickZoom(dt);
+      const camDist = this.camDist;
       const cosP = Math.cos(this.controls.pitch);
       const sinP = Math.sin(this.controls.pitch);
       const desiredX = this.playerPos.x + Math.sin(this.controls.yaw) * cosP * camDist;

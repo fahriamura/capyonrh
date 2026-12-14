@@ -10,7 +10,10 @@
 export const GAME_CONFIG = {
   gameTitle: 'Capybara Island',
   subtitle: 'Petualangan singkat yang dibuat khusus untukmu ♡',
-  playerName: 'Revva',
+  // Nama pemain diketik sendiri di layar awal (disimpan di perangkat).
+  // Ini hanya cadangan kalau namanya entah kenapa kosong.
+  defaultPlayerName: 'Teman',
+  playerNameMaxLength: 14,
   defaultCapybaraName: 'Mochi',
   startingCoinsFromOwner: 120,
   starBonusCoins: 30,
@@ -20,19 +23,20 @@ export const GAME_CONFIG = {
 };
 
 /**
- * ISI SURAT SPESIAL DARI KAMU UNTUK REVVA
+ * ISI SURAT SPESIAL
  * Ganti isi `title`, `greeting`, `paragraphs`, `closing`, `sender`, dan `secretStarPS`
  * dengan pesan aslimu kapan saja!
- * Tips: Kamu bisa pakai `{capybaraName}` di dalam teks, nanti otomatis terganti
- * dengan nama capybara yang dia pilih selama main.
+ * Tips: Kamu bisa pakai `{playerName}` (nama yang diketik pemain di layar awal) dan
+ * `{capybaraName}` (nama capybara yang dipilih selama main) di dalam teks.
+ * `envelopeMonogram` kosong = otomatis pakai huruf depan nama pemain.
  */
 export const SPECIAL_LETTER = {
-  envelopeMonogram: 'R',
-  envelopeLabel: 'Untuk Revva',
+  envelopeMonogram: '',
+  envelopeLabel: 'Untuk {playerName}',
   envelopeSub: 'Ketuk segel lilin untuk membuka',
   title: 'Surat Kecil Untukmu',
   dateLabel: 'Pulau Capybara · 2026',
-  greeting: 'Hai Revva sayang,',
+  greeting: 'Hai {playerName} sayang,',
   paragraphs: [
     'Terima kasih ya sudah mau merawat {capybaraName} dari kecil sampai tumbuh dewasa dan bahagia hari ini. Sama seperti cara kamu merawat {capybaraName} dengan sabar, kehadiranmu selalu bikin hari-hariku terasa jauh lebih hangat, tenang, dan berarti.',
     'Aku sengaja buatkan pulau kecil ini supaya kamu punya tempat sederhana untuk jalan-jalan sebentar, lihat gunung saat matahari terbenam, dan tersenyum sedikit hari ini.',
