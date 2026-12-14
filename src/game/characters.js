@@ -55,8 +55,9 @@ function buildWaterBucket() {
  *  PLAYER CHARACTER (RERE / REVVA V2) — Blender 5.3 Sculpted Organic Rig!
  *  Supports 13 skeletal actions (Idle, Walk, Run, Jump, Interact,
  *  Pose_Peace, Pose_Cute, Pose_Rock, Pose_Wave, Pose_Sit, Pose_Think,
- *  Pose_Yay, Pose_Love), toggleable posed hands (Normal/Peace/Rock/Fist),
- *  and 5 live facial expressions (normal/happy/wink/pout/surprised)!
+ *  Pose_Yay, Pose_Love), simple mitten hands that swap to dedicated
+ *  Peace / Rock gesture hand meshes per pose, and facial expressions
+ *  (default "normal" = open eyes + small smile, "happy" = closed ^^ eyes).
  * =========================================================================
  */
 export function createRevvaCharacter() {
@@ -70,26 +71,48 @@ export function createRevvaCharacter() {
   let currentActionName = null;
   const eyesClosed3D = [];
   const eyesOpen3D = [];
+  // Hand meshes: simple mittens by default, gesture hands only in their poses
+  const hands = { mittenR: [], mittenL: [], peaceR: [], rockR: [], rockL: [] };
   let handRBone = null;
   const heldBucket = buildWaterBucket();
   heldBucket.visible = false;
 
-  // Pose & expression state (defaults to Image 1's iconic gentle smiling closed-eyes 3D geometry!)
+  // Pose & expression state (default = "Normal" from the expression sheet: open eyes + small smile)
   let activePose = null;
   let manualExpression = null; // null = auto; or 'normal' | 'happy' | 'wink' | 'pout' | 'surprised'
-  let currentExpression = 'happy';
+  let currentExpression = 'normal';
   let tempHappyTimer = 0;
   let interactTimer = 0;
   let carryingWater = false;
+  let handSwapTimer = 0;
+  let pendingHandPose = null;
 
   const applyExpression = (exprName) => {
-    currentExpression = exprName || 'happy';
-    const useOpenEyes =
-      currentExpression === 'surprised' ||
-      currentExpression === 'pout' ||
-      currentExpression === 'wink';
+    currentExpression = exprName || 'normal';
+    // Only "happy" uses the closed ^^ eyes; every other expression keeps the eyes open
+    const useOpenEyes = currentExpression !== 'happy';
     eyesClosed3D.forEach((m) => (m.visible = !useOpenEyes));
     eyesOpen3D.forEach((m) => (m.visible = useOpenEyes));
+  };
+
+  // Which gesture hand each pose shows (everything else keeps the simple mitten hands)
+  const POSE_HANDS = {
+    Pose_Peace: { R: 'peace' },
+    Pose_Rock: { R: 'rock', L: 'rock' },
+  };
+  const applyHands = (poseName) => {
+    const cfg = (poseName && POSE_HANDS[poseName]) || {};
+    const show = (list, vis) => list.forEach((m) => (m.visible = vis));
+    show(hands.mittenR, !cfg.R);
+    show(hands.mittenL, !cfg.L);
+    show(hands.peaceR, cfg.R === 'peace');
+    show(hands.rockR, cfg.R === 'rock');
+    show(hands.rockL, cfg.L === 'rock');
+  };
+  // Swap the hand meshes half-way through the animation cross-fade
+  const scheduleHands = (poseName, delay = 0.12) => {
+    pendingHandPose = poseName || null;
+    handSwapTimer = delay;
   };
 
   const playClip = (name, fade = 0.22, loopOnce = false) => {
@@ -110,9 +133,9 @@ export function createRevvaCharacter() {
     currentActionName = name;
   };
 
-  // Load Extreme Reference Match V8 Collectible GLB (46-bone rig w/ 20 finger bones, true 3D face & chunky sneakers!)
+  // Load Revva V8 GLB (28-bone rig: simple mitten hands + peace/rock gesture hand meshes, 3D face)
   gltfLoader.load(
-    './assets/models/revva.glb?v=8',
+    './assets/models/revva.glb?v=9',
     (gltf) => {
       const scene = gltf.scene;
       enableShadows(scene);
@@ -122,6 +145,11 @@ export function createRevvaCharacter() {
         // Match both single-primitive meshes AND multi-primitive glTF Groups!
         if (n.includes('EyesClosed3D')) eyesClosed3D.push(obj);
         else if (n.includes('EyesOpen3D')) eyesOpen3D.push(obj);
+        else if (n.includes('SM_Revva_HandPeace_R')) hands.peaceR.push(obj);
+        else if (n.includes('SM_Revva_HandRock_R')) hands.rockR.push(obj);
+        else if (n.includes('SM_Revva_HandRock_L')) hands.rockL.push(obj);
+        else if (n.includes('SM_Revva_Hand_R')) hands.mittenR.push(obj);
+        else if (n.includes('SM_Revva_Hand_L')) hands.mittenL.push(obj);
 
         if (obj.isMesh) {
           const isArr = Array.isArray(obj.material);
@@ -188,7 +216,8 @@ export function createRevvaCharacter() {
 
       const initialClip = activePose || 'Idle';
       playClip(initialClip, 0.05);
-      applyExpression(manualExpression || 'happy');
+      applyHands(activePose);
+      applyExpression(manualExpression || (tempHappyTimer > 0 ? 'happy' : 'normal'));
     },
     undefined,
     (err) => {
@@ -204,23 +233,12 @@ export function createRevvaCharacter() {
     },
     setPose(poseName) {
       activePose = poseName || null;
-      if (activePose) {
-        playClip(activePose, 0.24, false);
-        // Smart default matching expression inspired by Reference Sheet Hero & Expressions!
-        if (!manualExpression) {
-          if (activePose === 'Pose_Cute') applyExpression('pout');
-          else if (activePose === 'Pose_Rock') applyExpression('wink');
-          else if (
-            activePose === 'Pose_Peace' ||
-            activePose === 'Pose_Yay' ||
-            activePose === 'Pose_Love' ||
-            activePose === 'Pose_Wave'
-          )
-            applyExpression('happy');
-          else applyExpression('normal');
-        }
-      } else {
-        if (!manualExpression) applyExpression('normal');
+      if (activePose) playClip(activePose, 0.24, false);
+      scheduleHands(activePose);
+      // Poses keep the default "Normal" face (open eyes + small smile) unless the user picked one
+      if (!manualExpression) {
+        tempHappyTimer = 0;
+        applyExpression('normal');
       }
     },
     getPose: () => activePose,
@@ -247,9 +265,14 @@ export function createRevvaCharacter() {
 
       if (tempHappyTimer > 0) {
         tempHappyTimer -= dt;
-        if (tempHappyTimer <= 0 && !manualExpression && !activePose) {
+        if (tempHappyTimer <= 0 && !manualExpression) {
           applyExpression('normal');
         }
+      }
+
+      if (handSwapTimer > 0) {
+        handSwapTimer -= dt;
+        if (handSwapTimer <= 0) applyHands(pendingHandPose);
       }
 
       if (interactTimer > 0) {
@@ -259,7 +282,8 @@ export function createRevvaCharacter() {
       // If user moves while in a pose, automatically exit the pose smoothly!
       if (activePose && speedRatio > 0.14) {
         activePose = null;
-        if (!manualExpression) applyExpression('normal');
+        scheduleHands(null);
+        if (!manualExpression && tempHappyTimer <= 0) applyExpression('normal');
       }
 
       if (!mixer) return;

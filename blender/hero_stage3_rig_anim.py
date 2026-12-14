@@ -17,8 +17,10 @@ import os
 import math
 import bpy
 from mathutils import Vector, Euler, Matrix
+import numpy as np
 
 from hero_stage1_head_hair import OUT_DIR, hex_to_rgba, ensure_collection, link_to_collection
+from hero_stage1_head_hair import TORSO_Z, TORSO_RX, TORSO_RY
 
 EXPORT_GLB_PATH = r"I:\for_revva\public\assets\models\revva.glb"
 SAVE_BLEND_PATH = r"I:\for_revva\blender\revva_hero_v8.blend"
@@ -78,10 +80,11 @@ def bind_rigid(obj, arm_obj, bone_name):
     assign_weights_normalized(obj, arm_obj, lambda vw: {bone_name: 1.0})
 
 
-def hair_weights(p):
+def hair_weights(p, allow_side=True):
     """
     Hair on the head follows the Head; hair below the shoulders rests on the body and follows
-    the CHEST through its own sway bones (front: HairFrontR/L, back: HairBack1/2, sides: Chest).
+    the CHEST through its own sway bones (front: HairFrontR/L, back: HairBack1/2,
+    over/beside the shoulders: HairSideR/L, centre: Chest).
     """
     s_head = smoothstep(1.60, 1.84, p.z)
     below = 1.0 - s_head
@@ -91,15 +94,20 @@ def hair_weights(p):
     wb = smoothstep(0.02, 0.16, p.y)      # behind the body
     wf = smoothstep(-0.02, -0.14, p.y)    # in front of the body
     wc = max(0.0, 1.0 - wb - wf)          # beside the neck / shoulders
+    ks = smoothstep(0.30, 0.40, abs(p.x)) if allow_side else 0.0
+    sb = "HairSideR" if p.x < 0 else "HairSideL"
+    if ks > 0:
+        w[sb] = below * (wb + wc) * ks
     if wb > 0:
         k = smoothstep(1.30, 1.52, p.z)
-        w["HairBack1"] = w.get("HairBack1", 0.0) + below * wb * k
-        w["HairBack2"] = w.get("HairBack2", 0.0) + below * wb * (1.0 - k)
+        wbb = wb * (1.0 - ks)
+        w["HairBack1"] = w.get("HairBack1", 0.0) + below * wbb * k
+        w["HairBack2"] = w.get("HairBack2", 0.0) + below * wbb * (1.0 - k)
     if wf > 0:
         fb = "HairFrontR" if p.x < 0 else "HairFrontL"
         w[fb] = w.get(fb, 0.0) + below * wf
     if wc > 0:
-        w["Chest"] = w.get("Chest", 0.0) + below * wc
+        w["Chest"] = w.get("Chest", 0.0) + below * wc * (1.0 - ks)
     return w
 
 
@@ -134,6 +142,8 @@ def build_rig_and_weights(arm_coords):
     add_bone("HairBack2",  (0, 0.34, 1.38), (0, 0.35, 1.00), "HairBack1")
     add_bone("HairFrontR", (-0.33, -0.16, 1.66), (-0.30, -0.25, 1.16), "Chest")
     add_bone("HairFrontL", ( 0.33, -0.16, 1.66), ( 0.30, -0.25, 1.16), "Chest")
+    add_bone("HairSideR",  (-0.36, 0.03, 1.76), (-0.43, 0.06, 1.22), "Chest")
+    add_bone("HairSideL",  ( 0.36, 0.03, 1.76), ( 0.43, 0.06, 1.22), "Chest")
 
     for side, suf in [(-1, "R"), (1, "L")]:
         sh, el, wr = arm_coords[suf]
@@ -177,10 +187,12 @@ def build_rig_and_weights(arm_coords):
         bind_rigid(get_o("SM_Revva_ChestSkin"), arm_obj, "Chest")
 
     # ALL hair: head on top, body-resting sway bones below
-    for n in ("SM_Hair_Crown", "SM_Hair_FrontR", "SM_Hair_FrontL", "SM_Hair_Back"):
+    for n in ("SM_Hair_Crown", "SM_Hair_FrontR", "SM_Hair_FrontL"):
         o = get_o(n)
         if o:
             assign_weights_normalized(o, arm_obj, hair_weights)
+    if get_o("SM_Hair_Back"):
+        assign_weights_normalized(get_o("SM_Hair_Back"), arm_obj, lambda p: hair_weights(p, allow_side=False))
 
     # Tee & jacket torso (smooth Hips -> Spine -> Chest)
     def torso_w(p):
@@ -377,6 +389,156 @@ def relaxed_arm(arm_obj, suf, b=0.0, out=0.0):
     )
 
 
+# =========================================================================
+#  AUTO HAIR CLEARANCE — per keyframe, swing the side / front hair bones the least amount
+#  needed so raised arms, hands and sleeves never cut through the long hair (and the hair
+#  never sinks into the torso while doing so). Pure numpy, ~ms per key.
+# =========================================================================
+HAIR_CLEAR_BONES = ("HairSideR", "HairSideL", "HairFrontR", "HairFrontL")
+HAIR_CLEAR_LAMBDA = 1.0
+HAIR_CLEAR_LOG = []
+_HAIR_SAMPLE_CACHE = {}
+_SIDE_GRID = [(ax, lat, lift) for ax in range(-16, 41, 4) for lat in range(-12, 25, 4)
+              for lift in (0.0, 0.02, 0.04, 0.06, 0.08)]
+_FRONT_GRID = [(ax, lat, 0.0) for ax in range(-40, 13, 4) for lat in range(-28, 21, 4)]
+
+
+def _hair_samples(arm_obj):
+    if arm_obj.name in _HAIR_SAMPLE_CACHE:
+        return _HAIR_SAMPLE_CACHE[arm_obj.name]
+    bone_names = [b.name for b in arm_obj.data.bones]
+    bidx = {n: i for i, n in enumerate(bone_names)}
+    per = {b: ([], []) for b in HAIR_CLEAR_BONES}
+    for n in ("SM_Hair_Crown", "SM_Hair_FrontR", "SM_Hair_FrontL"):
+        o = bpy.data.objects.get(n)
+        if o is None:
+            continue
+        gname = {vg.index: vg.name for vg in o.vertex_groups}
+        mw = o.matrix_world
+        for v in list(o.data.vertices)[::4]:
+            row = np.zeros(len(bone_names))
+            for g in v.groups:
+                nm = gname.get(g.group)
+                if nm in bidx:
+                    row[bidx[nm]] = g.weight
+            sw = row.sum()
+            if sw <= 0.0:
+                continue
+            row /= sw
+            for b in HAIR_CLEAR_BONES:
+                if row[bidx[b]] >= 0.30:
+                    per[b][0].append(tuple(mw @ v.co))
+                    per[b][1].append(row)
+    rng = np.random.default_rng(7)
+    out = {}
+    for b, (P, W) in per.items():
+        if not P:
+            continue
+        P = np.array(P)
+        W = np.array(W)
+        if len(P) > 420:
+            sel = rng.choice(len(P), 420, replace=False)
+            P, W = P[sel], W[sel]
+        out[b] = (P, W)
+    res = (bone_names, bidx, out)
+    _HAIR_SAMPLE_CACHE[arm_obj.name] = res
+    return res
+
+
+def _skin_mats(arm_obj, bone_names):
+    M = np.zeros((len(bone_names), 4, 4))
+    for i, n in enumerate(bone_names):
+        pb = arm_obj.pose.bones[n]
+        M[i] = np.array(pb.matrix @ pb.bone.matrix_local.inverted())
+    return M
+
+
+def _seg_pen(Q, a, b, r):
+    ab = b - a
+    L2 = max(float(ab @ ab), 1e-9)
+    t = np.clip(((Q - a) @ ab) / L2, 0.0, 1.0)
+    d = np.linalg.norm(Q - (a + t[..., None] * ab), axis=-1)
+    return np.maximum(0.0, r - d)
+
+
+def _arm_capsules(arm_obj):
+    caps = []
+    pbs = arm_obj.pose.bones
+    for suf in ("R", "L"):
+        pu, pl, ph = pbs[f"UpperArm{suf}"], pbs[f"LowerArm{suf}"], pbs[f"Hand{suf}"]
+        sh, el, wr = np.array(pu.head), np.array(pu.tail), np.array(pl.tail)
+        u = (el - sh) / max(1e-6, np.linalg.norm(el - sh))
+        hd = np.array(ph.tail) - np.array(ph.head)
+        hd = hd / max(1e-6, np.linalg.norm(hd))
+        caps.append((sh - 0.02 * u, sh + 0.29 * u, 0.185))   # puffy short sleeve (+margin)
+        caps.append((sh + 0.20 * u, el, 0.100))              # bare upper arm
+        caps.append((el, wr, 0.098))                         # forearm
+        caps.append((wr, wr + 0.17 * hd, 0.095))             # hand
+    return caps
+
+
+def _body_pen(Q, Sinv):
+    Qr = Q @ Sinv[:3, :3].T + Sinv[:3, 3]
+    z = Qr[..., 2]
+    rx = np.interp(z, TORSO_Z, TORSO_RX) + 0.012
+    ry = np.interp(z, TORSO_Z, TORSO_RY) + np.where(Qr[..., 1] < 0.0, 0.034, 0.016)   # lapels in front
+    r = np.sqrt((Qr[..., 0] / rx) ** 2 + (Qr[..., 1] / ry) ** 2)
+    torso = np.where((z > TORSO_Z[0]) & (z < TORSO_Z[-1]), np.maximum(0.0, 1.0 - r) * np.minimum(rx, ry), 0.0)
+    neck = _seg_pen(Qr, np.array((0.0, 0.0, 1.47)), np.array((0.0, 0.0, 1.70)), 0.105)
+    return torso + neck
+
+
+def auto_hair_clear(arm_obj, tag=""):
+    bone_names, bidx, samples = _hair_samples(arm_obj)
+    if not samples:
+        return
+    caps = _arm_capsules(arm_obj)
+    for bname in HAIR_CLEAR_BONES:
+        if bname not in samples:
+            continue
+        grid = _SIDE_GRID if bname.startswith("HairSide") else _FRONT_GRID
+        _update()
+        M = _skin_mats(arm_obj, bone_names)
+        Sinv = np.linalg.inv(M[bidx["Chest"]])
+        P, W = samples[bname]
+        Ph = np.c_[P, np.ones(len(P))]
+        X = np.einsum('bij,nj->bni', M[:, :3, :], Ph)
+        posed = np.einsum('nb,bni->ni', W, X)
+        k = bidx[bname]
+        wk = W[:, k][:, None]
+        term = X[k]
+        base = posed - wk * term
+        pb = arm_obj.pose.bones[bname]
+        h = np.array(pb.head)
+        sgn = 1.0 if bname.endswith("R") else -1.0     # +lat = swing outward
+        lift_dir = np.array((-sgn * 0.35, 0.0, 1.0))
+        lift_dir /= np.linalg.norm(lift_dir)            # raised shoulders push the hair up & out
+        Rs, ang, Ts = [], [], []
+        for ax_deg, lat_deg, lift in grid:
+            rx = math.radians(ax_deg)
+            ry = math.radians(lat_deg) * sgn
+            Rs.append(np.array(Matrix.Rotation(ry, 3, 'Y') @ Matrix.Rotation(rx, 3, 'X')))
+            Ts.append(lift_dir * lift)
+            ang.append(rx * rx + ry * ry + 0.40 * (lift / 0.05) ** 2)
+        Rs = np.array(Rs)
+        Ts = np.array(Ts)
+        cand = base[None] + wk[None] * (h + Ts[:, None, :] + np.einsum('kij,nj->kni', Rs, term - h))
+        pen = np.zeros(cand.shape[:2])
+        for a, b, r in caps:
+            pen += _seg_pen(cand, a, b, r)
+        pen += _body_pen(cand, Sinv)
+        E = pen.sum(axis=1) * 100.0 / len(P) + HAIR_CLEAR_LAMBDA * np.array(ang)
+        best = int(np.argmin(E))
+        i0 = grid.index((0, 0, 0.0))
+        HAIR_CLEAR_LOG.append((tag, bname, grid[best], round(float(E[i0]), 3), round(float(E[best]), 3)))
+        if best == i0:
+            continue
+        Rw = Matrix([list(row) for row in Rs[best]]).to_4x4()
+        T = Matrix.Translation(Vector(h))
+        pb.matrix = Matrix.Translation(Vector(Ts[best])) @ T @ Rw @ T.inverted() @ pb.matrix
+    _update()
+
+
 def capture_clip(arm_obj, name, frames, pose_fn, frame_end=None):
     """Pose the rig on a clean (action-less) skeleton for every key frame, then key ALL bones."""
     ad = arm_obj.animation_data_create()
@@ -387,6 +549,7 @@ def capture_clip(arm_obj, name, frames, pose_fn, frame_end=None):
         _update()
         pose_fn(f)
         _update()
+        auto_hair_clear(arm_obj, f"{name}@{f}")
         snaps.append((f, {pb.name: (pb.location.copy(), pb.rotation_euler.copy()) for pb in arm_obj.pose.bones}))
     reset_pose(arm_obj)
     prev = {}
@@ -416,6 +579,8 @@ def capture_clip(arm_obj, name, frames, pose_fn, frame_end=None):
 #  CLIPS
 # =========================================================================
 def build_all_animations(arm_obj):
+    _HAIR_SAMPLE_CACHE.clear()
+    del HAIR_CLEAR_LOG[:]
     bpy.context.view_layer.objects.active = arm_obj
     bpy.ops.object.mode_set(mode='POSE')
     A = arm_obj
@@ -672,9 +837,9 @@ def build_all_animations(arm_obj):
         rot(A, "Head", (-5.0, 0, 0))
         for suf, s in (("R", -1), ("L", 1)):
             solve_arm(A, suf,
-                      wrist=(s * 0.66, -0.10, 1.93 + 0.02 * b),
-                      pole=(s * 1.0, 0.4, -0.6),
-                      finger_dir=(s * 0.35, -0.05, 1.0),
+                      wrist=(s * (0.78 + 0.02 * b), -0.10, 1.78 + 0.02 * b),
+                      pole=(s * 1.0, 0.3, -0.8),
+                      finger_dir=(s * 0.55, -0.05, 1.0),
                       palm_dir=(0.0, -1.0, 0.0))
         rot(A, "HairBack1", (-6 * b - 2, 0, 0))
         rot(A, "HairBack2", (-5 * b, 0, 0))

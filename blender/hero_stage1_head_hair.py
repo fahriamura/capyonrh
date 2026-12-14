@@ -50,8 +50,8 @@ TORSO_MY_BACK = 0.028    # back of jacket (thinner: lets the back hair rest clos
 
 # Shoulder + short sleeve capsules (stage 2 sleeve: shoulder pivot (±0.348,0,1.455))
 SHOULDER_CAPS = [
-    (Vector((-0.362, 0.0, 1.400)), Vector((-0.414, 0.0, 1.205)), 0.190, -1),
-    (Vector(( 0.362, 0.0, 1.400)), Vector(( 0.414, 0.0, 1.205)), 0.190,  1),
+    (Vector((-0.362, 0.0, 1.400)), Vector((-0.416, 0.022, 1.195)), 0.198, -1),
+    (Vector(( 0.362, 0.0, 1.400)), Vector(( 0.416, 0.022, 1.195)), 0.198,  1),
 ]
 NECK_CAP = (Vector((0.0, 0.0, 1.47)), Vector((0.0, 0.0, 1.70)), 0.140)
 
@@ -91,7 +91,7 @@ def _push_torso(p):
     return Vector((p.x / r, p.y / r, p.z))
 
 
-def _push_capsule(p, a, b, r, side=0):
+def _push_capsule(p, a, b, r, side=0, pref=0):
     ab = b - a
     t = max(0.0, min(1.0, (p - a).dot(ab) / max(1e-9, ab.length_squared)))
     c = a + ab * t
@@ -103,7 +103,11 @@ def _push_capsule(p, a, b, r, side=0):
         # only push sideways when the strand already hangs clearly outside the arm.
         outward = v.x * side
         xs = 0.30 + 0.70 * _smooth01(0.07, 0.15, outward)
-        d = Vector((v.x * xs, v.y, v.z))
+        vy = v.y
+        if pref != 0:
+            # whole clump goes to ONE side of the shoulder (no front/back flip-flop -> no zigzag sheets)
+            vy = pref * (abs(v.y) + 0.22 * r)
+        d = Vector((v.x * xs, vy, v.z))
     else:
         d = Vector((v.x, v.y, 0.0))
     if d.length < 1e-6:
@@ -115,13 +119,22 @@ def _push_capsule(p, a, b, r, side=0):
     return p + d * tt
 
 
-def body_push(p):
+def _in_shoulder(p):
+    for a, b, r, side in SHOULDER_CAPS:
+        ab = b - a
+        t = max(0.0, min(1.0, (p - a).dot(ab) / max(1e-9, ab.length_squared)))
+        if (p - (a + ab * t)).length < r:
+            return True
+    return False
+
+
+def body_push(p, pref=0):
     """Return p moved (minimally, with sensible direction) outside every body proxy."""
     q = Vector(p)
     for _ in range(3):
         q = _push_torso(q)
         for a, b, r, side in SHOULDER_CAPS:
-            q = _push_capsule(q, a, b, r, side)
+            q = _push_capsule(q, a, b, r, side, pref)
         q = _push_capsule(q, NECK_CAP[0], NECK_CAP[1], NECK_CAP[2], 0)
     return q
 
@@ -129,12 +142,22 @@ def body_push(p):
 def collide_rings(ring_pos, iterations=2, spread=4):
     """Translate whole cross-section rings out of the body and feather the offsets along the strand."""
     n = len(ring_pos)
+    # One consistent front/back side per clump for the shoulder push (centre-line y of the
+    # rings that actually touch a shoulder decides it).
+    ys = []
+    for ring in ring_pos:
+        cen = sum(ring, Vector((0.0, 0.0, 0.0))) / len(ring)
+        if any(_in_shoulder(q) for q in ring):
+            ys.append(cen.y)
+    pref = 0
+    if ys:
+        pref = -1 if (sum(ys) / len(ys)) < 0.0 else 1
     for _ in range(iterations):
         disps = []
         for ring in ring_pos:
             best = Vector((0.0, 0.0, 0.0))
             for q in ring:
-                d = body_push(q) - q
+                d = body_push(q, pref) - q
                 if d.length > best.length:
                     best = d
             disps.append(best)
