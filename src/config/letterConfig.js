@@ -49,7 +49,7 @@ export const SPECIAL_LETTER = {
   sender: '-A',
   // Catatan rahasia yang muncul seperti slip memo ber-washi-tape kalau 3/3 Bintang ditemukan!
   secretStarPS:
-    'P.S. — Kamu berhasil menemukan ketiga bintang di pulau ini! Karena kamu rajin dan teliti banget, slip kecil ini bisa kamu tukar dengan satu permintaan bebas atau traktiran spesial dariku kapan pun kamu mau. Simpan fotonya buat klaim ya.',
+    'traktir aku kopken re, dh lama gk ngopi jir',
 };
 
 /**
